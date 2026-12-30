@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { Dialog } from '../../components/Dialog'
 import { Field } from '../../components/Field'
 import { Select } from '../../components/Select'
@@ -82,7 +83,7 @@ export function Agent() {
   return (
     <div className="w page agent">
       <h1>Agent</h1>
-      <p className="lead">Let an AI agent, such as Claude Code, work with your plans. It uses its own key, never your password. It can't delete plans or see your login.</p>
+      <p className="lead">Let an AI agent, such as Claude Code, work with your plans. It uses its own key, never your password. It can't delete plans or see your login, and you can undo what it changed in the <Link className="link" to="/history">history</Link>.</p>
 
       {made && command ? (
         <section className="made" aria-label="New key">

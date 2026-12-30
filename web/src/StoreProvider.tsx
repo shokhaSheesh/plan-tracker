@@ -139,6 +139,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         drop(gone.map((p) => p.id))
         setToast({ message, undo: () => gone.forEach(put) })
       },
+      placePlan: (id, plan) => setPlans((now) => (plan ? upsert(now ?? [], plan) : (now ?? []).filter((p) => p.id !== id))),
       notify: (message) => setToast({ message }),
       openPlanForm: (plan, template) => setForm({ type: 'plan', plan, template }),
       openMoneyForm: (plan, kind) => setForm({ type: 'money', plan, kind }),

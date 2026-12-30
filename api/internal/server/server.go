@@ -38,6 +38,9 @@ func New(pool *pgxpool.Pool, secret []byte, secure bool) http.Handler {
 	mux.HandleFunc("GET /api/keys", s.withUser(s.listKeys))
 	mux.HandleFunc("POST /api/keys", s.withUser(s.addKey))
 	mux.HandleFunc("DELETE /api/keys/{id}", s.withUser(s.deleteKey))
+	mux.HandleFunc("GET /api/changes", s.withUser(s.listChanges))
+	mux.HandleFunc("POST /api/changes/{id}/undo", s.withUser(s.toggleChange(true)))
+	mux.HandleFunc("POST /api/changes/{id}/redo", s.withUser(s.toggleChange(false)))
 	// For agents. It takes an agent key and never a login, and everything above takes only a login.
 	mux.HandleFunc("/api/mcp", s.withKey(s.mcp()))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

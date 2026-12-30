@@ -29,7 +29,7 @@ func (s *Server) putBackup(w http.ResponseWriter, r *http.Request, userID string
 	ctx := r.Context()
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// Two restores at once wait for each other.
-		if _, err := tx.Exec(ctx, `select 1 from users where id = $1 for update`, userID); err != nil {
+		if err := lockUser(ctx, tx, userID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `delete from plans where user_id = $1`, userID); err != nil {
@@ -42,6 +42,9 @@ func (s *Server) putBackup(w http.ResponseWriter, r *http.Request, userID string
 			if err := changeMoney(ctx, tx, userID, p.ID, MoneyChange{Put: p.Transactions}); err != nil {
 				return err
 			}
+		}
+		if err := addChange(ctx, tx, userID, nil, nil, nil, nil); err != nil {
+			return err
 		}
 		return saveSettings(ctx, tx, userID, in.Settings, true, true)
 	})

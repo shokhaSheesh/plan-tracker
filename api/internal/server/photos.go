@@ -43,7 +43,8 @@ func (s *Server) addPhoto(w http.ResponseWriter, r *http.Request, userID string)
 		}
 		_, err := tx.Exec(r.Context(), `
 			delete from photos p where user_id = $1 and created_at < now() - interval '1 day'
-			and not exists (select from plans where user_id = p.user_id and photo = p.hash)`, userID)
+			and not exists (select from plans where user_id = p.user_id and photo = p.hash)
+			and not exists (select from changes where user_id = p.user_id and $2 || p.hash in (before->>'photo', after->>'photo'))`, userID, photoPath)
 		return err
 	})
 	if err != nil {

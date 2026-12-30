@@ -3,6 +3,7 @@ import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-route
 import { Eye, EyeOff } from './components/icons'
 import { Logo } from './components/Logo'
 import { Agent } from './features/agent/Agent'
+import { History } from './features/history/History'
 import { Monthly } from './features/monthly/Monthly'
 import { Overview } from './features/overview/Overview'
 import { PlanPage } from './features/plan/PlanPage'
@@ -40,6 +41,7 @@ export function App() {
           <Route path="/plans/:id" element={<PlanPage />} />
           <Route path="/monthly" element={<Monthly />} />
           <Route path="/review" element={<Review />} />
+          <Route path="/history" element={<History />} />
           <Route path="/agent" element={<Agent />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
@@ -48,6 +50,7 @@ export function App() {
         <div className="w">
           <div className="buttons">
             <button className="btn" onClick={openBackup}>Backup</button>
+            <Link className="btn" to="/history">History</Link>
             <Link className="btn" to="/agent">Agent</Link>
           </div>
           {samples.length > 0 && <button className="btn" onClick={() => remove(samples, 'Sample plans removed')}>Remove sample plans</button>}

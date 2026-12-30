@@ -248,26 +248,52 @@ func TestAccessToken(t *testing.T) {
 
 func TestRefresh(t *testing.T) {
 	addUser(t, "refresh@example.com")
-	b := newBrowser(t)
-	res, _ := b.want(200, "POST", "/api/auth/login", creds("refresh@example.com", password))
-	first := cookieName + "=" + cookieOf(t, res).Value
-	res, out := b.want(200, "POST", "/api/auth/refresh", "")
-	second := cookieName + "=" + cookieOf(t, res).Value
+	res, _ := newBrowser(t).want(200, "POST", "/api/auth/login", creds("refresh@example.com", password))
+	// Each request sends exactly the given token, whatever was answered before.
+	use := func(status int, token string) string {
+		t.Helper()
+		b := newBrowser(t)
+		res, out := b.want(status, "POST", "/api/auth/refresh", "", "Cookie", cookieName+"="+token)
+		if status != 200 {
+			return ""
+		}
+		b.token = out["accessToken"]
+		b.want(200, "GET", "/api/settings", "")
+		return cookieOf(t, res).Value
+	}
+	later := func() {
+		exec(t, `update sessions set rotated_at = rotated_at - interval '1 day' where user_id = (select id from users where email = 'refresh@example.com')`)
+	}
+	first := cookieOf(t, res).Value
+	second := use(200, first)
 	if first == second {
 		t.Fatal("the refresh token was not replaced")
 	}
-	b.token = out["accessToken"]
-	b.want(200, "GET", "/api/settings", "")
-
-	// Another tab with the old token at the same moment still works, and doesn't replace the new one.
-	raw := newBrowser(t)
-	if res, _ = raw.want(200, "POST", "/api/auth/refresh", "", "Cookie", first); len(res.Cookies()) != 0 {
-		t.Fatal("the old token got a new cookie")
+	// The answer got lost, because the page was reloaded. The old token still works, now and any time later.
+	for range 3 {
+		if again := use(200, first); again != second {
+			t.Fatal("a repeated request got another token")
+		}
+		later()
 	}
-	// Later, the old token means somebody copied it: that login ends for everyone.
-	exec(t, `update sessions set rotated_at = now() - interval '2 minutes' where user_id = (select id from users where email = 'refresh@example.com')`)
-	raw.want(401, "POST", "/api/auth/refresh", "", "Cookie", first)
-	raw.want(401, "POST", "/api/auth/refresh", "", "Cookie", second)
+	third := use(200, second)
+	if third == second || use(200, second) != third {
+		t.Fatal("the next token is wrong")
+	}
+	use(401, "made-up")
+	use(200, third)
+	// Older than the one before: somebody copied it, so that login ends for everyone.
+	use(401, first)
+	use(401, third)
+}
+
+// Logins from before tokens began with their id keep working.
+func TestRefreshOldLogin(t *testing.T) {
+	b, _ := loggedIn(t, "old-login@example.com") // its token is the email
+	for range 2 {
+		b.want(200, "POST", "/api/auth/refresh", "", "Cookie", cookieName+"=old-login@example.com")
+	}
+	b.want(200, "POST", "/api/auth/refresh", "")
 }
 
 func TestRefreshAtOnce(t *testing.T) {
@@ -277,21 +303,22 @@ func TestRefreshAtOnce(t *testing.T) {
 	cookie := cookieName + "=" + cookieOf(t, res).Value
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	replaced := 0
+	tokens := map[string]bool{}
 	for range 8 {
 		wg.Go(func() {
 			res, _ := newBrowser(t).do("POST", "/api/auth/refresh", "", "Cookie", cookie)
 			mu.Lock()
 			defer mu.Unlock()
-			if res.StatusCode != 200 {
+			if res.StatusCode != 200 || len(res.Cookies()) != 1 {
 				t.Error("refused", res.StatusCode)
+				return
 			}
-			replaced += len(res.Cookies())
+			tokens[res.Cookies()[0].Value] = true
 		})
 	}
 	wg.Wait()
-	if replaced != 1 {
-		t.Fatal("replaced", replaced, "times")
+	if len(tokens) != 1 {
+		t.Fatal("tabs got different tokens", len(tokens))
 	}
 }
 

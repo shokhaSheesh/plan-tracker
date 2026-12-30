@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -20,12 +22,12 @@ import (
 //   - The access token (a JWT) goes in the Authorization header of every request. It lives 15 minutes,
 //     and the app keeps it only in memory. It carries the id of its login, so logging out ends it at once.
 //   - The refresh token gets a new access token. It lives 30 days in a cookie that scripts can't read,
-//     and is replaced each time it is used. Using an old one again means it was copied, so that login ends.
+//     and is replaced each time it is used. The answer can get lost, for example when the page is reloaded,
+//     so the token before the current one gives the same new token again. Using an even older one means
+//     it was copied, so that login ends.
 const (
 	accessLife  = 15 * time.Minute
 	refreshLife = 30 * 24 * time.Hour
-	// Two tabs can send the same refresh token at the same moment. That is not a theft.
-	refreshGrace = time.Minute
 
 	authPath   = "/api/auth/"
 	cookieName = "refresh"
@@ -102,8 +104,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token := rand.Text()
-	var session string
+	var token, session string
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `delete from login_attempts where email = $1`, email); err != nil {
 			return err
@@ -111,8 +112,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.Exec(ctx, `delete from sessions where expires_at < now()`); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `insert into sessions (token_hash, user_id, expires_at) values ($1, $2, now() + $3::interval) returning id`,
-			hashToken(token), user.ID, refreshLife).Scan(&session)
+		if err := tx.QueryRow(ctx, `select gen_random_uuid()`).Scan(&session); err != nil {
+			return err
+		}
+		token = session + "." + rand.Text()
+		_, err := tx.Exec(ctx, `insert into sessions (id, token_hash, user_id, expires_at) values ($1, $2, $3, now() + $4::interval)`,
+			session, hashToken(token), user.ID, refreshLife)
+		return err
 	})
 	if err != nil {
 		broke(w, r, err)
@@ -129,7 +135,7 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnauthorized, "Log in first")
 		return
 	}
-	user, session, next, err := s.rotate(r.Context(), hashToken(c.Value))
+	user, session, next, err := s.rotate(r.Context(), c.Value)
 	if errors.Is(err, errLoggedOut) {
 		s.setCookie(w, "", -1)
 		fail(w, http.StatusUnauthorized, "Log in first")
@@ -139,47 +145,50 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 		broke(w, r, err)
 		return
 	}
-	if next != "" {
-		s.setCookie(w, next, refreshLife)
-	}
+	s.setCookie(w, next, refreshLife)
 	s.replyToken(w, r, user, session)
 }
 
-// rotate replaces a refresh token. next is empty when another tab has just replaced it.
-func (s *Server) rotate(ctx context.Context, hash []byte) (user User, session, next string, err error) {
+// rotate replaces a refresh token with the next one. Tabs that send the same token get the same answer.
+func (s *Server) rotate(ctx context.Context, token string) (user User, session, next string, err error) {
 	stolen := false
+	hash := hashToken(token)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var current, recent bool
+		var seed string
 		err := tx.QueryRow(ctx, `
-			select s.id, u.id, u.email, s.token_hash = $1, s.rotated_at > now() - $2::interval
-			from sessions s join users u on u.id = s.user_id
+			select s.id, u.id, u.email, s.seed from sessions s join users u on u.id = s.user_id
 			where (s.token_hash = $1 or s.previous_hash = $1) and s.expires_at > now()
-			for update of s`, hash, refreshGrace).Scan(&session, &user.ID, &user.Email, &current, &recent)
+			for update of s`, hash).Scan(&session, &user.ID, &user.Email, &seed)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return errLoggedOut
+			// Every token starts with the id of its login, so an older one can still be recognised.
+			id, _, _ := strings.Cut(token, ".")
+			tag, err := tx.Exec(ctx, `delete from sessions where id::text = $1 and expires_at > now()`, id)
+			stolen = tag.RowsAffected() > 0
+			return err
 		}
 		if err != nil {
 			return err
 		}
-		if !current {
-			if recent {
-				return nil
-			}
-			stolen = true
-			_, err := tx.Exec(ctx, `delete from sessions where id = $1`, session)
-			return err
-		}
-		next = rand.Text()
+		next = nextToken(session, seed, token)
 		_, err = tx.Exec(ctx, `
-			update sessions set token_hash = $2, previous_hash = token_hash, rotated_at = now(), expires_at = now() + $3::interval
-			where id = $1`, session, hashToken(next), refreshLife)
+			update sessions set token_hash = $2, previous_hash = $3, rotated_at = now(), expires_at = now() + $4::interval
+			where id = $1`, session, hashToken(next), hash, refreshLife)
 		return err
 	})
-	if err == nil && stolen {
-		slog.Warn("old refresh token used again, login ended", "user", user.ID)
+	if err == nil && next == "" {
+		if stolen {
+			slog.Warn("old refresh token used again, login ended")
+		}
 		err = errLoggedOut
 	}
 	return user, session, next, err
+}
+
+// nextToken always gives the same answer for the same token. Nobody can work it out without the login's seed.
+func nextToken(session, seed, token string) string {
+	mac := hmac.New(sha256.New, []byte(seed))
+	mac.Write([]byte(token))
+	return session + "." + hex.EncodeToString(mac.Sum(nil))
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {

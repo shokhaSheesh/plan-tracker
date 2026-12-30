@@ -40,10 +40,9 @@ func (s *Server) postMoney(w http.ResponseWriter, r *http.Request, userID string
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	err := pgx.BeginFunc(r.Context(), s.pool, func(tx pgx.Tx) error {
-		var one int
-		if err := tx.QueryRow(r.Context(), `select 1 from plans where user_id = $1 and id = $2 for update`, userID, id).Scan(&one); err != nil {
-			return err
+	_, err := s.record(r.Context(), userID, nil, id, func(tx pgx.Tx, before *StoredPlan) error {
+		if before == nil {
+			return pgx.ErrNoRows
 		}
 		return changeMoney(r.Context(), tx, userID, id, m)
 	})
@@ -58,7 +57,7 @@ func (s *Server) postMoney(w http.ResponseWriter, r *http.Request, userID string
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// changeMoney expects the plan's row to be locked by tx.
+// changeMoney expects tx to hold the user's lock.
 func changeMoney(ctx context.Context, tx pgx.Tx, userID string, planID string, m MoneyChange) error {
 	if len(m.Remove) > 0 {
 		if _, err := tx.Exec(ctx, `delete from transactions where user_id = $1 and plan_id = $2 and id = any($3)`, userID, planID, m.Remove); err != nil {

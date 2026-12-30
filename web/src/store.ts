@@ -20,6 +20,8 @@ export interface Store {
   /** Amounts are masked on screen */
   hidden: boolean
   toggleHidden(): void
+  /** Shows a plan as the server has it now, or without it when it is gone */
+  placePlan(id: string, plan: Plan | null): void
   notify(message: string): void
   /** Edits a plan, or adds a new one, optionally filled in from a template */
   openPlanForm(plan?: Plan, template?: Plan): void

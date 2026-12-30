@@ -291,12 +291,18 @@ func TestPhotos(t *testing.T) {
 	b.put(204, p)
 	same(t, b.list(), []Plan{p})
 
-	// A used photo is kept, an unused one goes after a day.
+	// A photo is kept while a plan or the history uses it. After that it goes in a day.
 	exec(t, `update photos set created_at = now() - interval '2 days' where user_id = $1`, id)
 	b.want(201, "POST", "/api/photos", jpeg+"2")
 	b.want(204, "DELETE", "/api/plans/"+url.PathEscape(p.ID), "")
 	b.put(204, p) // undo
 	b.want(204, "DELETE", "/api/plans/"+url.PathEscape(p.ID), "")
+	b.want(201, "POST", "/api/photos", jpeg+"3")
+	// Still in the history, so undo can bring it back
+	if count(t, `select count(*) from photos where user_id = $1`, id) != 3 {
+		t.Fatal("the history lost a photo")
+	}
+	exec(t, `delete from changes where user_id = $1`, id)
 	b.want(201, "POST", "/api/photos", jpeg+"3")
 	b.want(404, "GET", photo, "")
 	if count(t, `select count(*) from photos where user_id = $1`, id) != 2 {

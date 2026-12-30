@@ -1,6 +1,7 @@
 import { NO_SETTINGS, readSettings } from './settings'
 import { forgetPictures } from './pictures'
 import type { Backup } from './backup'
+import type { Change, ChangedBy } from './history'
 import type { Plan, Settings, Tx } from './types'
 
 export interface User { id: string; email: string }
@@ -132,6 +133,9 @@ async function fetchAll(): Promise<Backup> {
   return { plans: plans as Plan[], settings: readSettings(settings) ?? NO_SETTINGS }
 }
 
+/** Pages of the history that are on their way */
+const pages = new Map<string, Promise<{ changes: Change[]; more: boolean }>>()
+
 export const api = {
   /** Who is logged in, or null */
   resume: async (): Promise<User | null> => (localStorage.getItem(LOGGED_IN) ? refresh() : null),
@@ -188,6 +192,24 @@ export const api = {
       plans.push(inside ? { ...plan, photo: await api.uploadPhoto(await (await fetch(plan.photo!)).blob()) } : plan)
     }
     return { ...data, plans }
+  },
+  /** The newest changes, or those older than the given one. Waits for changes that are still being saved. */
+  changes(by: ChangedBy, before?: number): Promise<{ changes: Change[]; more: boolean }> {
+    const query = new URLSearchParams({ ...(by !== 'all' && { by }), ...(before && { before: String(before) }) }).toString()
+    const path = `/changes${query && `?${query}`}`
+    let page = pages.get(path)
+    if (!page) {
+      page = queue(() => call('GET', path) as Promise<{ changes: Change[]; more: boolean }>).finally(() => pages.delete(path))
+      pages.set(path, page)
+    }
+    return page
+  },
+  /** Undoes a change or does it again. Returns the plan as it is now, or null when it is gone. */
+  async toggleChange(c: Change, undo: boolean): Promise<Plan | null> {
+    const { plan } = (await change(() => call('POST', `/changes/${c.id}/${undo ? 'undo' : 'redo'}`))) as { plan: Plan | null }
+    if (plan) known.set(plan.id, plan)
+    else known.delete(c.planId!)
+    return plan
   },
   keys: shared(async () => (await call('GET', '/keys')) as AgentKey[]),
   addKey: async (name: string, canWrite: boolean) => (await call('POST', '/keys', { name, canWrite })) as AgentKey & { key: string },

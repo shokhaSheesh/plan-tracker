@@ -24,6 +24,8 @@ go test ./...                          # uses its own temporary database
 | `GET /api/photos/{hash}` | The picture |
 | `GET /api/settings` | Monthly amount and dollar rate |
 | `PATCH /api/settings` | Changes only the settings you send; null clears one |
+| `GET /api/changes` | The history, newest first, 50 at a time. `?before=<id>` gives older ones, `?by=agent` or `?by=you` only theirs |
+| `POST /api/changes/{id}/undo` | Undoes that change and keeps later ones. `redo` does it again. Returns `{ "plan" }` as it is now, or null |
 | `GET /api/keys` | The agent keys, without the keys themselves |
 | `POST /api/keys` | `{ "name", "canWrite" }`. The answer has the `key`, only this once |
 | `DELETE /api/keys/{id}` | Turns the key off at once |
@@ -34,10 +36,11 @@ A plan has the same fields as `Plan` in `web/src/lib/types.ts`, except that savi
 `money` (what changed) instead of `transactions` (everything), so two devices can't undo each other's deposits.
 
 Everything except `auth`, `health` and `mcp` needs `Authorization: Bearer <accessToken>`. The access token lives
-15 minutes. The refresh token lives 30 days, is sent only to `/api/auth/`, and works once: using an old one
-again ends that login. Logging out or changing the password also ends the access tokens of that login at once.
+15 minutes. The refresh token lives 30 days, is sent only to `/api/auth/`, and is replaced on every use. The one before it
+gives the same new token again, because an answer can get lost; an even older one ends that login. Logging out or changing the password also ends the access tokens of that login at once.
 
 An agent key works only on `/api/mcp`, and a login works everywhere except there. Changing the password doesn't turn keys off.
+Everything that writes to a plan goes through `record` in `internal/server/changes.go`, which keeps the last 300 changes of each user.
 The agent tools are in `internal/server/mcp.go`. They can't delete plans. `savings.go` repeats the rules of
 `web/src/lib/summary.ts`, so change both together.
 

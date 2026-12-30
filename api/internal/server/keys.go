@@ -106,6 +106,8 @@ type agentCtx struct{}
 type agent struct {
 	userID   string
 	canWrite bool
+	// The name of its key, for the history
+	name string
 }
 
 // withKey lets only requests with a working agent key through.
@@ -120,8 +122,8 @@ func (s *Server) withKey(next http.Handler) http.HandlerFunc {
 		var id string
 		var stale bool
 		err := s.pool.QueryRow(r.Context(), `
-			select id, user_id, can_write, coalesce(last_used_at < now() - interval '1 minute', true) from agent_keys where key_hash = $1`,
-			hashToken(key)).Scan(&id, &a.userID, &a.canWrite, &stale)
+			select id, user_id, can_write, name, coalesce(last_used_at < now() - interval '1 minute', true) from agent_keys where key_hash = $1`,
+			hashToken(key)).Scan(&id, &a.userID, &a.canWrite, &a.name, &stale)
 		if errors.Is(err, pgx.ErrNoRows) {
 			badKey(w)
 			return

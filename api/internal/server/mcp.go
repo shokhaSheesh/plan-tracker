@@ -41,7 +41,7 @@ func (s *Server) mcp() http.Handler {
 		}
 		srv := mcp.NewServer(&mcp.Implementation{Name: "plan-tracker", Title: "Plan Tracker", Version: "1.0.0"},
 			&mcp.ServerOptions{Instructions: instructions, SchemaCache: cache, Capabilities: &mcp.ServerCapabilities{}})
-		t := tools{s, a.userID}
+		t := tools{s, a.userID, a.name}
 		addTool(srv, readOnly, "list_plans", "List plans", "Lists the plans with what is saved, what is left and what to save each month, and the totals per currency. Use needs_attention to see only what is late or behind.", t.list)
 		addTool(srv, readOnly, "get_plan", "Get a plan", "Shows one plan with its steps, budget items, links and money history.", t.get)
 		if a.canWrite {
@@ -88,6 +88,7 @@ func addTool[In, Out any](srv *mcp.Server, kind toolKind, name, title, descripti
 type tools struct {
 	s      *Server
 	userID string
+	agent  string
 }
 
 // What agents see. Amounts are in so'm or dollars, not in the whole cents that are stored.
@@ -279,28 +280,20 @@ type getIn struct {
 }
 
 func (t tools) get(ctx context.Context, in getIn) (fullPlan, error) {
-	p, err := t.load(ctx, t.s.pool, in.ID)
+	if checkID("plan", in.ID) != nil {
+		return fullPlan{}, errNoPlan
+	}
+	plans, err := loadPlans(ctx, t.s.pool, t.userID, &in.ID)
 	if err != nil {
 		return fullPlan{}, err
 	}
-	return full(p, today()), nil
+	if len(plans) == 0 {
+		return fullPlan{}, errNoPlan
+	}
+	return full(plans[0], today()), nil
 }
 
-func (t tools) load(ctx context.Context, db interface {
-	Query(context.Context, string, ...any) (pgx.Rows, error)
-}, id string) (StoredPlan, error) {
-	if checkID("plan", id) != nil {
-		return StoredPlan{}, wrong("no plan has this id. Use list_plans to find it")
-	}
-	plans, err := loadPlans(ctx, db, t.userID, &id)
-	if err != nil {
-		return StoredPlan{}, err
-	}
-	if len(plans) == 0 {
-		return StoredPlan{}, wrong("no plan has this id. Use list_plans to find it")
-	}
-	return plans[0], nil
-}
+const errNoPlan toolError = "no plan has this id. Use list_plans to find it"
 
 type createIn struct {
 	Title    string    `json:"title"`
@@ -346,10 +339,7 @@ func (t tools) create(ctx context.Context, in createIn) (fullPlan, error) {
 	if err := p.check(); err != nil {
 		return fullPlan{}, toolError(err.Error())
 	}
-	if err := pgx.BeginFunc(ctx, t.s.pool, func(tx pgx.Tx) error { return savePlan(ctx, tx, t.userID, p.Plan) }); err != nil {
-		return fullPlan{}, err
-	}
-	return full(p, today()), nil
+	return t.write(ctx, p.ID, func(tx pgx.Tx, _ *StoredPlan) error { return savePlan(ctx, tx, t.userID, p.Plan) })
 }
 
 type updateIn struct {
@@ -408,38 +398,34 @@ func (t tools) update(ctx context.Context, in updateIn) (fullPlan, error) {
 	})
 }
 
-// change edits one plan while its row is locked, so a change made elsewhere at the same moment isn't lost.
+// change edits one plan. A change made elsewhere at the same moment isn't lost.
 func (t tools) change(ctx context.Context, id string, edit func(*StoredPlan) error) (fullPlan, error) {
-	var p StoredPlan
-	err := t.locked(ctx, id, func(tx pgx.Tx, found StoredPlan) error {
-		p = found
-		if err := edit(&p); err != nil {
+	return t.write(ctx, id, func(tx pgx.Tx, p *StoredPlan) error {
+		if p == nil {
+			return errNoPlan
+		}
+		next := *p
+		next.Steps, next.Items, next.Links = slices.Clone(p.Steps), slices.Clone(p.Items), slices.Clone(p.Links)
+		if err := edit(&next); err != nil {
 			return err
 		}
-		if err := p.check(); err != nil {
+		if err := next.check(); err != nil {
 			return toolError(err.Error())
 		}
-		return savePlan(ctx, tx, t.userID, p.Plan)
+		return savePlan(ctx, tx, t.userID, next.Plan)
 	})
+}
+
+// write puts the change into the history under the agent's name.
+func (t tools) write(ctx context.Context, id string, work func(pgx.Tx, *StoredPlan) error) (fullPlan, error) {
+	if checkID("plan", id) != nil {
+		return fullPlan{}, errNoPlan
+	}
+	p, err := t.s.record(ctx, t.userID, &t.agent, id, work)
 	if err != nil {
 		return fullPlan{}, err
 	}
-	return full(p, today()), nil
-}
-
-func (t tools) locked(ctx context.Context, id string, work func(pgx.Tx, StoredPlan) error) error {
-	return pgx.BeginFunc(ctx, t.s.pool, func(tx pgx.Tx) error {
-		if checkID("plan", id) == nil {
-			if _, err := tx.Exec(ctx, `select 1 from plans where user_id = $1 and id = $2 for update`, t.userID, id); err != nil {
-				return err
-			}
-		}
-		p, err := t.load(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		return work(tx, p)
-	})
+	return full(*p, today()), nil
 }
 
 type moneyIn struct {
@@ -454,10 +440,11 @@ type moneyIn struct {
 }
 
 func (t tools) money(ctx context.Context, in moneyIn) (fullPlan, error) {
-	var p StoredPlan
 	now := today()
-	err := t.locked(ctx, in.PlanID, func(tx pgx.Tx, found StoredPlan) error {
-		p = found
+	return t.write(ctx, in.PlanID, func(tx pgx.Tx, p *StoredPlan) error {
+		if p == nil {
+			return errNoPlan
+		}
 		if in.Currency != p.Currency {
 			return wrong("this plan is in %s, so give the amount in %s", p.Currency, p.Currency)
 		}
@@ -484,16 +471,8 @@ func (t tools) money(ctx context.Context, in moneyIn) (fullPlan, error) {
 		}) {
 			return wrong("nothing was added: this plan already has the same %s on %s. If the user wants a second one, send allow_duplicate", entry.Kind, entry.Date)
 		}
-		if err := changeMoney(ctx, tx, t.userID, p.ID, MoneyChange{Put: []Tx{entry}}); err != nil {
-			return err
-		}
-		p, err = t.load(ctx, tx, p.ID)
-		return err
+		return changeMoney(ctx, tx, t.userID, p.ID, MoneyChange{Put: []Tx{entry}})
 	})
-	if err != nil {
-		return fullPlan{}, err
-	}
-	return full(p, now), nil
 }
 
 type stepsIn struct {
