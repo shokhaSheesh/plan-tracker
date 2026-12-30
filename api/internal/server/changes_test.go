@@ -145,6 +145,83 @@ func TestChangesUndoNewPlan(t *testing.T) {
 	}
 }
 
+func TestAgentUndo(t *testing.T) {
+	b, id := loggedIn(t, "agent-undo@example.com")
+	other, _ := loggedIn(t, "agent-undo-other@example.com")
+	b.put(204, trip())
+	c, twin, stranger := b.agent(true), b.agent(true), other.agent(true) // all with the same name
+	const plan = `"plan_id":"trip/1 ў"`
+	undo := func(id int64) string { return fmt.Sprintf(`{"change_id":%d}`, id) }
+	mine := func(c agentClient) []changeOut {
+		t.Helper()
+		var out changesOut
+		c.ok("list_my_changes", `{}`, &out)
+		return out.Changes
+	}
+
+	var p fullPlan
+	c.ok("add_money", `{`+plan+`,"currency":"USD","kind":"deposit","amount":500}`, &p)
+	deposit := p.ChangeID
+	if deposit == 0 {
+		t.Fatal("no change id")
+	}
+	p = fullPlan{}
+	c.ok("add_links", `{`+plan+`,"urls":[]}`, &p)
+	if p.ChangeID != 0 {
+		t.Fatal("an id for nothing")
+	}
+	c.ok("update_budget_items", `{`+plan+`,"add":[{"title":"Taxi","planned":20}],"change":[{"id":"food","planned":310}]}`, &p)
+	items := p.ChangeID
+	if list := mine(c); len(list) != 2 || list[0].ID != items || strings.Join(list[0].What, "; ") != "changed budget item: Food; added budget item: Taxi" ||
+		list[1].ID != deposit || list[1].What[0] != "added money: deposit 500.00 USD on "+today() || list[1].Undone {
+		t.Fatalf("%+v", list)
+	}
+
+	// Only its own: not the user's, not another key's with the same name, not another user's, not an old one without a key.
+	made := b.history("?by=you").Changes[0].ID
+	c.refused("undo_change", undo(made), "you made no change")
+	twin.refused("undo_change", undo(items), "you made no change")
+	stranger.refused("undo_change", undo(items), "you made no change")
+	if len(mine(twin)) != 0 || len(mine(stranger)) != 0 {
+		t.Fatal("sees changes of another key")
+	}
+	exec(t, `insert into changes (user_id, plan_id, agent) values ($1, 'trip/1 ў', 'Claude')`, id)
+	c.refused("undo_change", undo(b.history("").Changes[0].ID), "you made no change")
+
+	// The user's later change stays, and sending it twice undoes nothing else.
+	renamed := b.one().Plan
+	renamed.Title = "Mine"
+	b.put(204, renamed)
+	for range 2 {
+		var out undoOut
+		c.ok("undo_change", undo(items), &out)
+		if !out.Undone || out.Plan.Title != "Mine" || len(out.Plan.Items) != 2 || out.Plan.Items[1].Planned != 300 || out.Plan.Saved != 500 {
+			t.Fatalf("%+v", out)
+		}
+	}
+	if list := mine(c); !list[0].Undone || list[1].Undone {
+		t.Fatalf("%+v", list)
+	}
+
+	// Refused when the user built on it.
+	b.want(204, "POST", "/api/plans/trip%2F1%20%D1%9E/money", `{"put":[{"id":"s","kind":"spend","date":"2026-12-31","amount":15000,"note":""}],"remove":[]}`)
+	c.refused("undo_change", undo(deposit), "already used")
+
+	// A plan it created goes away, but not once the user changed it.
+	var bike fullPlan
+	c.ok("create_plan", `{"title":"Bike","budget":100,"currency":"USD"}`, &bike)
+	var gone undoOut
+	if c.ok("undo_change", undo(bike.ChangeID), &gone); !gone.Undone || gone.Plan != nil || len(b.stored()) != 1 {
+		t.Fatalf("%+v", gone)
+	}
+	c.ok("create_plan", `{"title":"Boat","budget":100,"currency":"USD"}`, &bike)
+	b.want(204, "POST", "/api/plans/"+bike.ID+"/money", `{"put":[{"id":"m","kind":"deposit","date":"2026-12-31","amount":100,"note":""}],"remove":[]}`)
+	c.refused("undo_change", undo(bike.ChangeID), "changed again later")
+	if len(b.stored()) != 2 {
+		t.Fatal("the user's money is gone")
+	}
+}
+
 func TestChangesPrivateAndPaged(t *testing.T) {
 	b, id := loggedIn(t, "changes@example.com")
 	other, _ := loggedIn(t, "changes-other@example.com")

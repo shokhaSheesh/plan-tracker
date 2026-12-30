@@ -105,6 +105,7 @@ type agentCtx struct{}
 // agent is who an agent request acts for.
 type agent struct {
 	userID   string
+	keyID    string
 	canWrite bool
 	// The name of its key, for the history
 	name string
@@ -119,17 +120,16 @@ func (s *Server) withKey(next http.Handler) http.HandlerFunc {
 			return
 		}
 		var a agent
-		var id string
 		var stale bool
 		err := s.pool.QueryRow(r.Context(), `
 			select id, user_id, can_write, name, coalesce(last_used_at < now() - interval '1 minute', true) from agent_keys where key_hash = $1`,
-			hashToken(key)).Scan(&id, &a.userID, &a.canWrite, &a.name, &stale)
+			hashToken(key)).Scan(&a.keyID, &a.userID, &a.canWrite, &a.name, &stale)
 		if errors.Is(err, pgx.ErrNoRows) {
 			badKey(w)
 			return
 		}
 		if err == nil && stale {
-			_, err = s.pool.Exec(r.Context(), `update agent_keys set last_used_at = now() where id = $1`, id)
+			_, err = s.pool.Exec(r.Context(), `update agent_keys set last_used_at = now() where id = $1`, a.keyID)
 		}
 		if err != nil {
 			broke(w, r, err)

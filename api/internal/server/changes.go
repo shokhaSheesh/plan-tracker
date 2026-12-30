@@ -44,9 +44,10 @@ const (
 
 var errNoChange = errors.New("no such change")
 
-// record runs work on one plan and writes what it changed into the history. work gets the plan as it is, or nil.
-// Changes of one user wait for each other, so none is lost and before is always right. It returns the plan afterwards.
-func (s *Server) record(ctx context.Context, userID string, agent *string, planID string, work func(tx pgx.Tx, before *StoredPlan) error) (after *StoredPlan, err error) {
+// record runs work on one plan and writes what it changed into the history. work gets the plan as it is, or nil. by is the agent, or nil for the user.
+// Changes of one user wait for each other, so none is lost and before is always right. It returns the plan afterwards,
+// and the id of the change, or 0 when nothing changed.
+func (s *Server) record(ctx context.Context, userID string, by *agent, planID string, work func(tx pgx.Tx, before *StoredPlan) error) (after *StoredPlan, id int64, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := lockUser(ctx, tx, userID); err != nil {
 			return err
@@ -61,20 +62,25 @@ func (s *Server) record(ctx context.Context, userID string, agent *string, planI
 		if after, err = findPlan(ctx, tx, userID, planID); err != nil || reflect.DeepEqual(before, after) {
 			return err
 		}
-		return addChange(ctx, tx, userID, &planID, agent, before, after)
+		id, err = addChange(ctx, tx, userID, &planID, by, before, after)
+		return err
 	})
-	return after, err
+	return after, id, err
 }
 
-func addChange(ctx context.Context, tx pgx.Tx, userID string, planID, agent *string, before, after *StoredPlan) error {
-	if _, err := tx.Exec(ctx, `insert into changes (user_id, plan_id, agent, before, after) values ($1, $2, $3, $4, $5)`,
-		userID, planID, agent, before, after); err != nil {
-		return err
+func addChange(ctx context.Context, tx pgx.Tx, userID string, planID *string, by *agent, before, after *StoredPlan) (id int64, err error) {
+	var name, key *string
+	if by != nil {
+		name, key = &by.name, &by.keyID
 	}
-	_, err := tx.Exec(ctx, `
+	if err := tx.QueryRow(ctx, `insert into changes (user_id, plan_id, agent, agent_key, before, after) values ($1, $2, $3, $4, $5, $6) returning id`,
+		userID, planID, name, key, before, after).Scan(&id); err != nil {
+		return 0, err
+	}
+	_, err = tx.Exec(ctx, `
 		delete from changes where user_id = $1
 		and id <= (select id from changes where user_id = $1 order by id desc offset $2 limit 1)`, userID, keptChanges)
-	return err
+	return id, err
 }
 
 func lockUser(ctx context.Context, tx pgx.Tx, userID string) error {
@@ -134,7 +140,7 @@ func (s *Server) toggleChange(undo bool) func(http.ResponseWriter, *http.Request
 			fail(w, http.StatusNotFound, "This change is no longer in the history")
 			return
 		}
-		plan, err := s.toggle(r.Context(), userID, id, undo)
+		plan, err := s.toggle(r.Context(), userID, id, undo, nil)
 		if c, ok := errors.AsType[conflict](err); ok {
 			fail(w, http.StatusConflict, c.Error())
 			return
@@ -151,7 +157,8 @@ func (s *Server) toggleChange(undo bool) func(http.ResponseWriter, *http.Request
 	}
 }
 
-func (s *Server) toggle(ctx context.Context, userID string, id int64, undo bool) (plan *StoredPlan, err error) {
+// toggle with a key finds only changes that this agent key made.
+func (s *Server) toggle(ctx context.Context, userID string, id int64, undo bool, key *string) (plan *StoredPlan, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := lockUser(ctx, tx, userID); err != nil {
 			return err
@@ -159,7 +166,8 @@ func (s *Server) toggle(ctx context.Context, userID string, id int64, undo bool)
 		var planID *string
 		var from, to *StoredPlan
 		var undone bool
-		err := tx.QueryRow(ctx, `select plan_id, before, after, undone from changes where user_id = $1 and id = $2`, userID, id).Scan(&planID, &to, &from, &undone)
+		err := tx.QueryRow(ctx, `select plan_id, before, after, undone from changes
+			where user_id = $1 and id = $2 and ($3::uuid is null or agent_key = $3)`, userID, id, key).Scan(&planID, &to, &from, &undone)
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && planID == nil {
 			return errNoChange
 		}

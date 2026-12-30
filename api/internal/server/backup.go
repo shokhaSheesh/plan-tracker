@@ -43,7 +43,7 @@ func (s *Server) putBackup(w http.ResponseWriter, r *http.Request, userID string
 				return err
 			}
 		}
-		if err := addChange(ctx, tx, userID, nil, nil, nil, nil); err != nil {
+		if _, err := addChange(ctx, tx, userID, nil, nil, nil, nil); err != nil {
 			return err
 		}
 		return saveSettings(ctx, tx, userID, in.Settings, true, true)

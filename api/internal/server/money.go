@@ -40,7 +40,7 @@ func (s *Server) postMoney(w http.ResponseWriter, r *http.Request, userID string
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_, err := s.record(r.Context(), userID, nil, id, func(tx pgx.Tx, before *StoredPlan) error {
+	_, _, err := s.record(r.Context(), userID, nil, id, func(tx pgx.Tx, before *StoredPlan) error {
 		if before == nil {
 			return pgx.ErrNoRows
 		}

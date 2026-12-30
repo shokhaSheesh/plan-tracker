@@ -104,7 +104,7 @@ func (s *Server) putPlan(w http.ResponseWriter, r *http.Request, userID string) 
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_, err := s.record(r.Context(), userID, nil, id, func(tx pgx.Tx, _ *StoredPlan) error {
+	_, _, err := s.record(r.Context(), userID, nil, id, func(tx pgx.Tx, _ *StoredPlan) error {
 		if err := savePlan(r.Context(), tx, userID, p.Plan); err != nil {
 			return err
 		}
@@ -128,7 +128,7 @@ func (s *Server) deletePlan(w http.ResponseWriter, r *http.Request, userID strin
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if _, err := s.record(r.Context(), userID, nil, id, func(tx pgx.Tx, _ *StoredPlan) error {
+	if _, _, err := s.record(r.Context(), userID, nil, id, func(tx pgx.Tx, _ *StoredPlan) error {
 		_, err := tx.Exec(r.Context(), `delete from plans where user_id = $1 and id = $2`, userID, id)
 		return err
 	}); err != nil {

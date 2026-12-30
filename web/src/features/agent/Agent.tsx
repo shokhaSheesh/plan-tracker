@@ -83,7 +83,7 @@ export function Agent() {
   return (
     <div className="w page agent">
       <h1>Agent</h1>
-      <p className="lead">Let an AI agent, such as Claude Code, work with your plans and check what you can afford. It uses its own key, never your password. It can't delete plans or see your login, and you can undo what it changed in the <Link className="link" to="/history">history</Link>.</p>
+      <p className="lead">Let an AI agent, such as Claude Code, work with your plans and check what you can afford. It uses its own key, never your password. It can't delete your plans or see your login, it can undo only its own changes, and you can undo everything it did to your plans in the <Link className="link" to="/history">history</Link>.</p>
 
       {made && command ? (
         <section className="made" aria-label="New key">

@@ -41,7 +41,8 @@ gives the same new token again, because an answer can get lost; an even older on
 
 An agent key works only on `/api/mcp`, and a login works everywhere except there. Changing the password doesn't turn keys off.
 Everything that writes to a plan goes through `record` in `internal/server/changes.go`, which keeps the last 300 changes of each user.
-The agent tools are in `internal/server/mcp.go`. They can't delete plans. `savings.go` repeats the rules of
+The agent tools are in `internal/server/mcp.go`. They can't delete plans, except that an agent can undo creating one nobody has changed since.
+An agent can undo only changes made with its own key (`agent_key` in `changes`). `savings.go` repeats the rules of
 `web/src/lib/summary.ts` and `targets.ts`, and `afford.go` those of `afford.ts`, so change both together.
 
 Errors are always `{ "error": "message" }`.
