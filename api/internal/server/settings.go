@@ -44,13 +44,22 @@ func (s Settings) check() error {
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request, userID string) {
-	var out Settings
-	err := s.pool.QueryRow(r.Context(), `select capacity, rate from settings where user_id = $1`, userID).Scan(&out.Capacity, &out.Rate)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	out, err := loadSettings(r.Context(), s.pool, userID)
+	if err != nil {
 		broke(w, r, err)
 		return
 	}
 	reply(w, http.StatusOK, out)
+}
+
+func loadSettings(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, userID string) (out Settings, err error) {
+	err = db.QueryRow(ctx, `select capacity, rate from settings where user_id = $1`, userID).Scan(&out.Capacity, &out.Rate)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	return out, err
 }
 
 // patchSettings changes only the settings that are sent. Null clears one.

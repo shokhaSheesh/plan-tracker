@@ -159,11 +159,12 @@ func TestAgentReadOnly(t *testing.T) {
 	b, _ := loggedIn(t, "agent-read@example.com")
 	b.put(204, trip())
 	c := b.agent(false)
-	if names := c.toolNames(); names != "get_plan list_plans" {
+	if names := c.toolNames(); names != "check_affordability get_plan list_plans" {
 		t.Fatal(names)
 	}
 	c.ok("get_plan", `{"plan_id":"trip/1 ў"}`, nil)
 	c.refused("update_plan", `{"plan_id":"trip/1 ў","title":"x"}`, "unknown tool")
+	c.refused("set_monthly_amount", `{"amount":1,"currency":"USD"}`, "unknown tool")
 	c.refused("add_money", `{"plan_id":"trip/1 ў","kind":"deposit","amount":1,"currency":"USD"}`, "unknown tool")
 }
 
@@ -190,7 +191,7 @@ func TestAgentPrivate(t *testing.T) {
 func TestAgentPlans(t *testing.T) {
 	b, _ := loggedIn(t, "agent-plans@example.com")
 	c := b.agent(true)
-	if names := c.toolNames(); strings.Contains(names, "delete") || len(strings.Fields(names)) != 8 {
+	if names := c.toolNames(); strings.Contains(names, "delete") || len(strings.Fields(names)) != 10 {
 		t.Fatal(names)
 	}
 	next := time.Now().AddDate(1, 0, 0).Format(time.DateOnly)
@@ -279,6 +280,80 @@ func TestAgentItemDates(t *testing.T) {
 	c.ok("update_budget_items", remove, &p)
 	if p.Items[0].Due != "" || b.stored()[0].Items[0].Due != nil {
 		t.Fatalf("%+v", p.Items)
+	}
+}
+
+func TestAgentAffords(t *testing.T) {
+	b, _ := loggedIn(t, "agent-afford@example.com")
+	other, _ := loggedIn(t, "agent-afford-other@example.com")
+	c := b.agent(true)
+	in := func(months int) string { return addMonths(day(today()), months).Format(time.DateOnly) }
+	later := func(iso string) string { return addMonths(day(iso), 2).Format(time.DateOnly) }
+	var trip, small fullPlan
+	c.ok("create_plan", fmt.Sprintf(`{"title":"Bodrum","budget":1200,"currency":"USD","deadline":%q,"budget_items":[{"title":"Hotel","planned":300,"due":%q}]}`, in(6), in(3)), &trip)
+	c.refused("check_affordability", `{}`, "hasn't set what they can save")
+
+	var set monthlyOut
+	c.ok("set_monthly_amount", `{"amount":250,"currency":"USD"}`, &set)
+	if set.CanSave.Amount != 250 || set.Before != nil {
+		t.Fatalf("%+v", set)
+	}
+	c.refused("set_monthly_amount", `{"amount":0,"currency":"USD"}`, "above zero")
+	c.refused("set_monthly_amount", `{"amount":5,"currency":"EUR"}`, "currency must be")
+	if _, raw := b.raw("GET", "/api/settings", ""); !strings.Contains(string(raw), `"amount":25000,"currency":"USD"`) {
+		t.Fatal(string(raw))
+	}
+	if _, raw := other.raw("GET", "/api/settings", ""); !strings.Contains(string(raw), `"capacity":null`) {
+		t.Fatal("changed another user's amount")
+	}
+	var list listOut
+	if c.ok("list_plans", `{}`, &list); list.CanSave == nil || list.CanSave.Amount != 250 {
+		t.Fatalf("%+v", list.CanSave)
+	}
+
+	check := func(args string) (out affordOut) {
+		t.Helper()
+		c.ok("check_affordability", args, &out)
+		return out
+	}
+	if out := check(`{}`); !out.Fits || out.FitsBefore != nil || out.Needed != 200 || out.Spare != 50 || len(out.Plans) != 1 || !out.Plans[0].OnTime || out.Plans[0].Next != 200 {
+		t.Fatalf("%+v", out)
+	}
+	// A more important plan pushes the trip back, with the hotel. Nothing is saved.
+	out := check(fmt.Sprintf(`{"new_plan":{"title":"Laptop","budget":600,"currency":"USD","priority":"high","deadline":%q}}`, in(6)))
+	if out.Fits || !*out.FitsBefore || out.Needed != 300 || len(out.Plans) != 2 {
+		t.Fatalf("%+v", out)
+	}
+	for _, p := range out.Plans {
+		if p.Title == "Laptop" && (p.ID != "" || !p.OnTime) ||
+			p.Title == "Bodrum" && (p.ID != trip.ID || p.OnTime || p.MoveTo != later(in(6)) || len(p.Items) != 1 || p.Items[0].ID != trip.Items[0].ID || p.Items[0].Due != later(in(3))) {
+			t.Fatalf("%+v", p)
+		}
+	}
+	if out := check(fmt.Sprintf(`{"change":{"plan_id":%q,"budget":2400}}`, trip.ID)); out.Fits || out.Needed != 400 {
+		t.Fatalf("%+v", out)
+	}
+	if out := check(fmt.Sprintf(`{"monthly":{"amount":500,"currency":"USD"},"change":{"plan_id":%q,"budget":2400}}`, trip.ID)); !out.Fits || out.Monthly.Amount != 500 {
+		t.Fatalf("%+v", out)
+	}
+	if stored := b.stored(); len(stored) != 1 || stored[0].Budget != 120000 || *stored[0].Deadline != in(6) {
+		t.Fatal("a check changed something")
+	}
+	c.refused("check_affordability", `{"new_plan":{"title":"x","budget":1,"currency":"USD"}}`, "give the new plan a deadline")
+	c.refused("check_affordability", `{"change":{"plan_id":"nope"}}`, "no plan has this id")
+	c.refused("check_affordability", fmt.Sprintf(`{"change":{"plan_id":%q,"deadline":%q}}`, trip.ID, in(1)), "after the plan's deadline")
+
+	c.ok("create_plan", fmt.Sprintf(`{"title":"Tyres","budget":1200000,"currency":"UZS","deadline":%q}`, in(6)), &small)
+	c.refused("check_affordability", `{}`, "no dollar rate")
+	b.want(204, "PATCH", "/api/settings", `{"rate":{"som":12000,"date":"2026-12-30","manual":false}}`)
+	if out := check(`{}`); !out.Fits || out.Needed != 217 || out.Rate == nil || out.Rate.Som != 12000 {
+		t.Fatalf("%+v", out)
+	}
+	if c.ok("set_monthly_amount", `{"amount":3000000,"currency":"UZS"}`, &set); set.Before.Amount != 250 || set.Before.Currency != "USD" {
+		t.Fatalf("%+v", set)
+	}
+	if out := check(`{}`); !out.Fits || out.Monthly.Currency != "UZS" {
+		t.Fatalf("%+v", out)
 	}
 }
 

@@ -5,7 +5,7 @@ import type { Currency, Rate } from './types'
 export function convert(amount: number, from: Currency, to: Currency, som: number): number {
   if (from === to) return amount
   const inTo = from === 'USD' ? (amount / MINOR.USD) * som : amount / som
-  return Math.ceil(inTo * MINOR[to] - 1e-6)
+  return Math.ceil(inTo * MINOR[to] - 1e-6) || 0 // never -0
 }
 
 /** Reads the Central Bank's answer: [{ Ccy: "USD", Rate: "12301.66", Date: "30.12.2026" }] */

@@ -83,12 +83,12 @@ export function Agent() {
   return (
     <div className="w page agent">
       <h1>Agent</h1>
-      <p className="lead">Let an AI agent, such as Claude Code, work with your plans. It uses its own key, never your password. It can't delete plans or see your login, and you can undo what it changed in the <Link className="link" to="/history">history</Link>.</p>
+      <p className="lead">Let an AI agent, such as Claude Code, work with your plans and check what you can afford. It uses its own key, never your password. It can't delete plans or see your login, and you can undo what it changed in the <Link className="link" to="/history">history</Link>.</p>
 
       {made && command ? (
         <section className="made" aria-label="New key">
           <h2>Connect {made.name}</h2>
-          <p>Copy this now. The key is not shown again. Anyone who has it can {made.canWrite ? 'see and change' : 'see'} your plans.</p>
+          <p>Copy this now. The key is not shown again. Anyone who has it can {made.canWrite ? 'see and change' : 'see'} your plans and monthly amount.</p>
           <h3>Claude Code</h3>
           <p className="mute small">Run this in a terminal, then start Claude Code again.</p>
           <code>{command}</code>

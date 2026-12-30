@@ -82,10 +82,7 @@ func (p StoredPlan) summarize(now string) summary {
 	if start.After(from) {
 		from = start
 	}
-	step := int64(100)
-	if p.Currency == "UZS" {
-		step = 10_000
-	}
+	step := roundTo(p.Currency)
 	// Enough for the date that needs the most a month
 	for _, t := range targets {
 		need, n := t.total-s.saved, int64(max(1, payments(from, day(t.due))))
@@ -93,6 +90,14 @@ func (p StoredPlan) summarize(now string) summary {
 		s.monthly = max(s.monthly, min(need, (need+n*step-1)/(n*step)*step))
 	}
 	return s
+}
+
+// roundTo is the step that suggested amounts are rounded up to.
+func roundTo(currency string) int64 {
+	if currency == "UZS" {
+		return 10_000
+	}
+	return 100
 }
 
 // target is an amount that must be saved by a day.
@@ -107,15 +112,7 @@ func (p StoredPlan) targets(now string) []target {
 	if p.Deadline == nil {
 		return nil
 	}
-	spent, total := map[string]int64{}, int64(0)
-	for _, t := range p.Transactions {
-		if t.Kind == "spend" {
-			total += t.Amount
-			if t.ItemID != nil {
-				spent[*t.ItemID] += t.Amount
-			}
-		}
-	}
+	spent, total := p.spending()
 	var list []target
 	add := func(due string, amount int64) {
 		if n := len(list); n > 0 && list[n-1].due == due {
@@ -125,8 +122,7 @@ func (p StoredPlan) targets(now string) []target {
 	}
 	items := slices.Clone(p.Items)
 	items = slices.DeleteFunc(items, func(i Item) bool {
-		// An item whose day has passed and that has spending is paid for, even if it cost less than planned.
-		return i.Due == nil || *i.Due >= *p.Deadline || *i.Due < now && spent[i.ID] > 0
+		return i.Due == nil || *i.Due >= *p.Deadline || i.isPaid(spent, now)
 	})
 	slices.SortStableFunc(items, func(a, b Item) int { return cmp.Compare(*a.Due, *b.Due) })
 	for _, i := range items {
@@ -135,6 +131,48 @@ func (p StoredPlan) targets(now string) []target {
 	}
 	add(*p.Deadline, p.Budget)
 	return list
+}
+
+// spending adds up what was spent on each budget item, and in total.
+func (p StoredPlan) spending() (byItem map[string]int64, total int64) {
+	byItem = map[string]int64{}
+	for _, t := range p.Transactions {
+		if t.Kind == "spend" {
+			total += t.Amount
+			if t.ItemID != nil {
+				byItem[*t.ItemID] += t.Amount
+			}
+		}
+	}
+	return byItem, total
+}
+
+// isPaid: an item whose day has passed and that has spending is paid for, even if it cost less than planned.
+func (i Item) isPaid(spent map[string]int64, now string) bool {
+	return i.Due != nil && *i.Due < now && spent[i.ID] > 0
+}
+
+// postpone moves the deadline, and the dates of items that the money isn't saved for yet.
+func (p StoredPlan) postpone(move func(time.Time) time.Time, now string) StoredPlan {
+	if p.Deadline == nil {
+		return p
+	}
+	saved, open := p.summarize(now).saved, map[string]bool{}
+	for _, t := range p.targets(now) {
+		open[t.due] = t.total > saved
+	}
+	later := func(iso string) *string {
+		moved := move(day(iso)).Format(time.DateOnly)
+		return &moved
+	}
+	spent, _ := p.spending()
+	p.Deadline, p.Items = later(*p.Deadline), slices.Clone(p.Items)
+	for n, i := range p.Items {
+		if i.Due != nil && open[*i.Due] && !i.isPaid(spent, now) {
+			p.Items[n].Due = later(*i.Due)
+		}
+	}
+	return p
 }
 
 type point struct {
