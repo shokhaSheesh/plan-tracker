@@ -32,7 +32,7 @@ type changeOut struct {
 // ownChanges lists what this agent key changed, and nothing the user or another agent did.
 func (t tools) ownChanges(ctx context.Context, in changesIn) (changesOut, error) {
 	rows, err := t.s.pool.Query(ctx, `
-		select id, plan_id, agent, at, undone, before, after, '{}'::text[] from changes
+		select id, plan_id, agent, at, undone, pair, before, after, '{}'::text[] from changes
 		where user_id = $1 and agent_key = $2 and ($3::text = '' or plan_id = $3) order by id desc limit $4`,
 		t.userID, t.agent.keyID, in.PlanID, ownChangesShown)
 	if err != nil {
@@ -103,12 +103,13 @@ type undoIn struct {
 }
 
 type undoOut struct {
-	Undone bool      `json:"undone"`
-	Plan   *fullPlan `json:"plan,omitempty" jsonschema:"the plan as it is now. Left out when undoing took away a plan you had created"`
+	Other  *briefPlan `json:"other_plan,omitempty" jsonschema:"the other plan, when money had moved between two"`
+	Undone bool       `json:"undone"`
+	Plan   *fullPlan  `json:"plan,omitempty" jsonschema:"the plan as it is now. Left out when undoing took away a plan you had created"`
 }
 
 func (t tools) undo(ctx context.Context, in undoIn) (undoOut, error) {
-	plan, err := t.s.toggle(ctx, t.userID, in.ID, true, &t.agent.keyID)
+	plan, other, err := t.s.toggle(ctx, t.userID, in.ID, true, &t.agent.keyID)
 	if errors.Is(err, errNoChange) {
 		return undoOut{}, wrong("you made no change with this id. Use list_my_changes to find it. Only the user can undo what they or another agent did, on the History page")
 	}
@@ -122,6 +123,10 @@ func (t tools) undo(ctx context.Context, in undoIn) (undoOut, error) {
 	if plan != nil {
 		p := full(*plan, today())
 		out.Plan = &p
+	}
+	if other != nil {
+		b := brief(*other, today())
+		out.Other = &b
 	}
 	return out, nil
 }

@@ -120,7 +120,7 @@ func TestChangesUndo(t *testing.T) {
 	if got := b.one(); text(got) != text(before) {
 		t.Fatalf("got %s\nwant %s", text(got), text(before))
 	}
-	if out := b.toggle(200, gone.ID, "redo"); strings.TrimSpace(out) != `{"plan":null}` || len(b.stored()) != 0 {
+	if out := b.toggle(200, gone.ID, "redo"); strings.TrimSpace(out) != `{"other":null,"plan":null}` || len(b.stored()) != 0 {
 		t.Fatal(out)
 	}
 	b.toggle(409, deposit.ID, "undo") // the plan is gone

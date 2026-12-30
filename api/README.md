@@ -20,12 +20,13 @@ go test ./...                          # uses its own temporary database
 | `PUT /api/plans/{id}` | Creates the plan, or replaces it. Send the whole plan, lists included. `money` is optional |
 | `DELETE /api/plans/{id}` | Deletes the plan and everything in it |
 | `POST /api/plans/{id}/money` | `{ "put": [entries], "remove": [ids] }`, changes only those |
+| `POST /api/move` | `{ "from", "to", "amount", "note" }`, moves saved money to another plan. Returns both plans and the `changeId` that undoes it |
 | `POST /api/photos` | The body is the picture. Returns `{ "photo" }`, the address to put in a plan |
 | `GET /api/photos/{hash}` | The picture |
 | `GET /api/settings` | Monthly amount and dollar rate |
 | `PATCH /api/settings` | Changes only the settings you send; null clears one |
 | `GET /api/changes` | The history, newest first, 50 at a time. `?before=<id>` gives older ones, `?by=agent` or `?by=you` only theirs |
-| `POST /api/changes/{id}/undo` | Undoes that change and keeps later ones. `redo` does it again. Returns `{ "plan" }` as it is now, or null |
+| `POST /api/changes/{id}/undo` | Undoes that change and keeps later ones. `redo` does it again. Returns `{ "plan", "other" }` as they are now, or null. `other` is the second plan of a move |
 | `GET /api/keys` | The agent keys, without the keys themselves |
 | `POST /api/keys` | `{ "name", "canWrite" }`. The answer has the `key`, only this once |
 | `DELETE /api/keys/{id}` | Turns the key off at once |

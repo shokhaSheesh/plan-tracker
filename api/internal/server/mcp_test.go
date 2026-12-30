@@ -191,7 +191,7 @@ func TestAgentPrivate(t *testing.T) {
 func TestAgentPlans(t *testing.T) {
 	b, _ := loggedIn(t, "agent-plans@example.com")
 	c := b.agent(true)
-	if names := c.toolNames(); strings.Contains(names, "delete") || len(strings.Fields(names)) != 12 {
+	if names := c.toolNames(); strings.Contains(names, "delete") || len(strings.Fields(names)) != 13 {
 		t.Fatal(names)
 	}
 	next := time.Now().AddDate(1, 0, 0).Format(time.DateOnly)

@@ -204,12 +204,23 @@ export const api = {
     }
     return page
   },
-  /** Undoes a change or does it again. Returns the plan as it is now, or null when it is gone. */
-  async toggleChange(c: Change, undo: boolean): Promise<Plan | null> {
-    const { plan } = (await change(() => call('POST', `/changes/${c.id}/${undo ? 'undo' : 'redo'}`))) as { plan: Plan | null }
-    if (plan) known.set(plan.id, plan)
-    else known.delete(c.planId!)
-    return plan
+  /** Undoes a change or does it again. Returns the plans it touched as they are now, null when one is gone. */
+  async toggleChange(c: Pick<Change, 'id' | 'planId'>, undo: boolean): Promise<Map<string, Plan | null>> {
+    const { plan, other } = (await change(() => call('POST', `/changes/${c.id}/${undo ? 'undo' : 'redo'}`))) as { plan: Plan | null; other: Plan | null }
+    const now = new Map([[c.planId!, plan]])
+    if (other) now.set(other.id, other)
+    for (const [id, p] of now) {
+      if (p) known.set(id, p)
+      else known.delete(id)
+    }
+    return now
+  },
+  /** Moves saved money to another plan. Both plans change or neither does. */
+  async move(from: string, to: string, amount: number, note: string) {
+    const done = (await change(() => call('POST', '/move', { from, to, amount, note }))) as { from: Plan; to: Plan; changeId: number }
+    known.set(from, done.from)
+    known.set(to, done.to)
+    return done
   },
   keys: shared(async () => (await call('GET', '/keys')) as AgentKey[]),
   addKey: async (name: string, canWrite: boolean) => (await call('POST', '/keys', { name, canWrite })) as AgentKey & { key: string },

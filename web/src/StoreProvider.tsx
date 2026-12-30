@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { BackupDialog } from './components/BackupDialog'
 import { MoneyForm } from './components/MoneyForm'
+import { MoveForm } from './components/MoveForm'
 import { PlanForm } from './components/PlanForm'
 import { MovePlans } from './features/login/MovePlans'
 import { api, ApiError, isLoggedOut } from './lib/api'
@@ -13,7 +14,7 @@ import { useSession } from './session'
 import { StoreContext, type Store } from './store'
 
 type Toast = { message: string; undo?: () => void }
-type Form = { type: 'plan'; plan?: Plan; template?: Plan } | { type: 'money'; plan: Plan; kind: TxKind } | { type: 'backup' }
+type Form = { type: 'plan'; plan?: Plan; template?: Plan } | { type: 'money'; plan: Plan; kind: TxKind } | { type: 'move'; plan: Plan } | { type: 'backup' }
 
 const HIDDEN_KEY = 'plan-tracker:hidden'
 // Kept for the tab only, so a new visit opens on the current year.
@@ -96,6 +97,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setPlans((now) => (now ?? []).filter((p) => !ids.includes(p.id)))
       persist(Promise.all(ids.map((id) => api.remove(id))))
     }
+    const placePlan = (id: string, plan: Plan | null) =>
+      setPlans((now) => (plan ? upsert(now ?? [], plan) : (now ?? []).filter((p) => p.id !== id)))
     const replace = (data: Backup) => {
       show(data)
       persist(api.replaceAll(data))
@@ -139,10 +142,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         drop(gone.map((p) => p.id))
         setToast({ message, undo: () => gone.forEach(put) })
       },
-      placePlan: (id, plan) => setPlans((now) => (plan ? upsert(now ?? [], plan) : (now ?? []).filter((p) => p.id !== id))),
+      placePlan,
+      async move(from, to, amount, note, message) {
+        const done = await api.move(from.id, to.id, amount, note)
+        placePlan(from.id, done.from)
+        placePlan(to.id, done.to)
+        const undo = () => persist(api.toggleChange({ id: done.changeId, planId: from.id }, true).then((now) => now.forEach((plan, id) => placePlan(id, plan))))
+        setToast({ message, undo })
+      },
       notify: (message) => setToast({ message }),
       openPlanForm: (plan, template) => setForm({ type: 'plan', plan, template }),
       openMoneyForm: (plan, kind) => setForm({ type: 'money', plan, kind }),
+      openMoveForm: (plan) => setForm({ type: 'move', plan }),
       openBackup: () => setForm({ type: 'backup' }),
     }
   }, [plans, settings, saveSettings, hidden, year, persist, show, expired])
@@ -161,6 +172,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       {children}
       {form?.type === 'plan' && <PlanForm plan={form.plan && current(form.plan)} template={form.template} onClose={close} />}
       {form?.type === 'money' && <MoneyForm plan={current(form.plan)} kind={form.kind} onClose={close} />}
+      {form?.type === 'move' && <MoveForm plan={current(form.plan)} onClose={close} />}
       {form?.type === 'backup' && <BackupDialog onClose={close} />}
       <div role="status">
         {toast && (

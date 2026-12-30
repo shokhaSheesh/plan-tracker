@@ -26,6 +26,9 @@ export interface Store {
   /** Edits a plan, or adds a new one, optionally filled in from a template */
   openPlanForm(plan?: Plan, template?: Plan): void
   openMoneyForm(plan: Plan, kind: TxKind): void
+  /** Moves saved money to another plan, and shows a toast with Undo. Rejects when it isn't possible. */
+  move(from: Plan, to: Plan, amount: number, note: string, message: string): Promise<void>
+  openMoveForm(plan: Plan): void
   openBackup(): void
 }
 

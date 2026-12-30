@@ -22,7 +22,7 @@ Amounts are normal numbers in the plan's own currency: so'm for UZS (whole numbe
 Dates are YYYY-MM-DD.
 When parts of one goal are paid at different times, such as the hotel in March and the flight in May, make one plan and give its budget items due dates. Moving a plan's deadline doesn't move its items.
 Get ids from list_plans or get_plan; don't guess them.
-Before adding money, make sure the amount, currency and plan are what the user said. If two plans could match, ask.
+Before adding or moving money, make sure the amount, currency and plan are what the user said. If two plans could match, ask.
 Before you create a plan with a deadline, or make one cost more or end earlier, use check_affordability with that change. If another plan no longer fits, tell the user and suggest what it returns, before you change anything.
 What the user can save each month is theirs to decide: set it only to an amount they told you.
 If you made a mistake, such as a wrong amount, use undo_change with the change_id you got, and tell the user. It works only for your own changes, and not for the monthly amount.
@@ -64,6 +64,7 @@ func (s *Server) mcp() http.Handler {
 			addTool(srv, adds, "create_plan", "Create a plan", "Creates a plan. Ask the user for the budget and currency if they didn't say them.", t.create)
 			addTool(srv, changes, "update_plan", "Change a plan", "Changes only the fields you send. To drop a plan, set status to cancelled.", t.update)
 			addTool(srv, adds, "add_money", "Add, withdraw or spend money", "Records money in a plan: deposit adds to its savings, withdraw takes savings back out, spend records paying for something from what is saved.", t.money)
+			addTool(srv, adds, "move_money", "Move money between plans", "Moves saved money from one plan to another in the same currency, for example what is left when something cost less than planned. Use this instead of withdraw and deposit.", t.move)
 			addTool(srv, changes, "update_steps", "Change steps", "Adds steps to a plan's checklist, and marks steps as done or not done.", t.steps)
 			addTool(srv, changes, "update_budget_items", "Change budget items", "Adds or changes the items a plan's budget is split into, such as flights and hotel, and when each must be paid.", t.items)
 			addTool(srv, adds, "add_links", "Add links", "Adds web links to a plan.", t.links)

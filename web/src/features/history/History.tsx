@@ -50,8 +50,8 @@ export function History() {
     setPage((now) => now && { changes: [...now.changes, ...next.changes], more: next.more })
   }, 'Older changes could not be loaded. Check your connection and try again.')
   const toggle = (c: Change) => run(async () => {
-    placePlan(c.planId!, await api.toggleChange(c, !c.undone))
-    setPage((now) => now && { ...now, changes: now.changes.map((x) => (x.id === c.id ? { ...x, undone: !c.undone } : x)) })
+    for (const [id, plan] of await api.toggleChange(c, !c.undone)) placePlan(id, plan)
+    setPage((now) => now && { ...now, changes: now.changes.map((x) => (x.id === c.id || x.id === c.pair ? { ...x, undone: !c.undone } : x)) })
   }, 'That could not be saved. Check your connection and try again.')
 
   // Changes under the day they were made on

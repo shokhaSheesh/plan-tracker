@@ -43,7 +43,7 @@ export function PlanPage() {
 
 function Details({ plan }: { plan: Plan }) {
   const formatMoney = useMoney()
-  const { save, remove, notify, openPlanForm, openMoneyForm } = useStore()
+  const { save, remove, notify, openPlanForm, openMoneyForm, openMoveForm } = useStore()
   const navigate = useNavigate()
   const [step, setStep] = useState('')
   const s = summarize(plan)
@@ -99,6 +99,7 @@ function Details({ plan }: { plan: Plan }) {
         <button className="btn primary" onClick={() => openMoneyForm(plan, 'deposit')}>Add money</button>
         <button className="btn" onClick={() => openMoneyForm(plan, 'withdraw')}>Withdraw</button>
         <button className="btn" onClick={() => openMoneyForm(plan, 'spend')}>Record spending</button>
+        <button className="btn" onClick={() => openMoveForm(plan)}>Move to another plan</button>
       </div>
 
       <dl className="facts">

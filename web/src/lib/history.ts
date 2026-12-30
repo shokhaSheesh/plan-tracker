@@ -10,6 +10,8 @@ export interface Change {
   agent: string | null
   at: string
   undone: boolean
+  /** The change to the other plan when money moved between two. Undoing one undoes both */
+  pair: number | null
   before: Plan | null
   after: Plan | null
   fields: (keyof Plan)[]

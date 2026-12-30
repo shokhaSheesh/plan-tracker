@@ -25,6 +25,8 @@ type Change struct {
 	Agent  *string   `json:"agent"`
 	At     time.Time `json:"at"`
 	Undone bool      `json:"undone"`
+	// The change to the other plan when money moved between two. Undoing one undoes both.
+	Pair *int64 `json:"pair"`
 	// Null before a plan was made and after it was deleted. Both are null when a backup was restored.
 	Before *StoredPlan `json:"before"`
 	After  *StoredPlan `json:"after"`
@@ -112,7 +114,7 @@ func (s *Server) listChanges(w http.ResponseWriter, r *http.Request, userID stri
 	}
 	// One more than is shown tells whether there are older ones.
 	rows, err := s.pool.Query(r.Context(), `
-		select id, plan_id, agent, at, undone, before, after, '{}'::text[] from changes
+		select id, plan_id, agent, at, undone, pair, before, after, '{}'::text[] from changes
 		where user_id = $1 and ($2::bigint = 0 or id < $2) and ($3::text = '' or (agent is not null) = ($3 = 'agent'))
 		order by id desc limit $4`, userID, older, by, changesShown+1)
 	if err != nil {
@@ -132,7 +134,8 @@ func (s *Server) listChanges(w http.ResponseWriter, r *http.Request, userID stri
 	reply(w, http.StatusOK, map[string]any{"changes": list, "more": more})
 }
 
-// toggleChange undoes a change, or does it again. The answer has the plan as it is now, or null when it is gone.
+// toggleChange undoes a change, or does it again. The answer has the plan as it is now, or null when it is gone,
+// and the other plan when money had moved between two.
 func (s *Server) toggleChange(undo bool) func(http.ResponseWriter, *http.Request, string) {
 	return func(w http.ResponseWriter, r *http.Request, userID string) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -140,7 +143,7 @@ func (s *Server) toggleChange(undo bool) func(http.ResponseWriter, *http.Request
 			fail(w, http.StatusNotFound, "This change is no longer in the history")
 			return
 		}
-		plan, err := s.toggle(r.Context(), userID, id, undo, nil)
+		plan, other, err := s.toggle(r.Context(), userID, id, undo, nil)
 		if c, ok := errors.AsType[conflict](err); ok {
 			fail(w, http.StatusConflict, c.Error())
 			return
@@ -153,50 +156,60 @@ func (s *Server) toggleChange(undo bool) func(http.ResponseWriter, *http.Request
 			broke(w, r, err)
 			return
 		}
-		reply(w, http.StatusOK, map[string]any{"plan": plan})
+		reply(w, http.StatusOK, map[string]any{"plan": plan, "other": other})
 	}
 }
 
-// toggle with a key finds only changes that this agent key made.
-func (s *Server) toggle(ctx context.Context, userID string, id int64, undo bool, key *string) (plan *StoredPlan, err error) {
+// toggle with a key finds only changes that this agent key made. Both sides of a move change, or neither.
+func (s *Server) toggle(ctx context.Context, userID string, id int64, undo bool, key *string) (plan, other *StoredPlan, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := lockUser(ctx, tx, userID); err != nil {
 			return err
 		}
-		var planID *string
-		var from, to *StoredPlan
-		var undone bool
-		err := tx.QueryRow(ctx, `select plan_id, before, after, undone from changes
-			where user_id = $1 and id = $2 and ($3::uuid is null or agent_key = $3)`, userID, id, key).Scan(&planID, &to, &from, &undone)
-		if errors.Is(err, pgx.ErrNoRows) || err == nil && planID == nil {
-			return errNoChange
-		}
-		if err != nil {
+		var pair *int64
+		var err error
+		if plan, pair, err = toggleOne(ctx, tx, userID, id, undo, key); err != nil || pair == nil {
 			return err
 		}
-		if plan, err = findPlan(ctx, tx, userID, *planID); err != nil {
-			return err
-		}
-		if undone == undo { // Already so, for example after a click in another tab
-			return nil
-		}
-		if !undo {
-			from, to = to, from
-		}
-		next, err := revert(plan, from, to)
-		if err != nil {
-			return err
-		}
-		if err := replacePlan(ctx, tx, userID, *planID, plan, next); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `update changes set undone = $3 where user_id = $1 and id = $2`, userID, id, undo); err != nil {
-			return err
-		}
-		plan, err = findPlan(ctx, tx, userID, *planID)
+		other, _, err = toggleOne(ctx, tx, userID, *pair, undo, key)
 		return err
 	})
-	return plan, err
+	return plan, other, err
+}
+
+func toggleOne(ctx context.Context, tx pgx.Tx, userID string, id int64, undo bool, key *string) (plan *StoredPlan, pair *int64, err error) {
+	var planID *string
+	var from, to *StoredPlan
+	var undone bool
+	err = tx.QueryRow(ctx, `select plan_id, before, after, undone, pair from changes
+		where user_id = $1 and id = $2 and ($3::uuid is null or agent_key = $3)`, userID, id, key).Scan(&planID, &to, &from, &undone, &pair)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && planID == nil {
+		return nil, nil, errNoChange
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if plan, err = findPlan(ctx, tx, userID, *planID); err != nil {
+		return nil, nil, err
+	}
+	if undone == undo { // Already so, for example after a click in another tab
+		return plan, pair, nil
+	}
+	if !undo {
+		from, to = to, from
+	}
+	next, err := revert(plan, from, to)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := replacePlan(ctx, tx, userID, *planID, plan, next); err != nil {
+		return nil, nil, err
+	}
+	if _, err := tx.Exec(ctx, `update changes set undone = $3 where user_id = $1 and id = $2`, userID, id, undo); err != nil {
+		return nil, nil, err
+	}
+	plan, err = findPlan(ctx, tx, userID, *planID)
+	return plan, pair, err
 }
 
 func replacePlan(ctx context.Context, tx pgx.Tx, userID, id string, now, next *StoredPlan) error {

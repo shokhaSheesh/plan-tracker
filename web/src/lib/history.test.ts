@@ -5,7 +5,7 @@ import type { Plan } from './types'
 
 const base: Plan = { id: 'p', title: 'Trip', category: '', note: '', currency: 'USD', budget: 250_000, priority: 2, status: 'active', createdOn: '2026-12-31', deadline: null, saveFrom: null, transactions: [], steps: [], items: [], links: [], photo: null }
 const change = (before: Partial<Plan> | null, after: Partial<Plan> | null, fields: Change['fields'] = []): Change =>
-  ({ id: 1, planId: 'p', agent: null, at: '', undone: false, before: before && { ...base, ...before }, after: after && { ...base, ...after }, fields })
+  ({ id: 1, planId: 'p', agent: null, at: '', undone: false, pair: null, before: before && { ...base, ...before }, after: after && { ...base, ...after }, fields })
 const tx = { id: 't', kind: 'deposit' as const, date: '2026-12-31', amount: 20_000, note: 'salary' }
 
 test('says what changed', () => {

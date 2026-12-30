@@ -30,6 +30,7 @@ func New(pool *pgxpool.Pool, secret []byte, secure bool) http.Handler {
 	mux.HandleFunc("PUT /api/plans/{id}", s.withUser(s.putPlan))
 	mux.HandleFunc("DELETE /api/plans/{id}", s.withUser(s.deletePlan))
 	mux.HandleFunc("POST /api/plans/{id}/money", s.withUser(s.postMoney))
+	mux.HandleFunc("POST /api/move", s.withUser(s.postMove))
 	mux.HandleFunc("POST /api/photos", s.withUser(s.addPhoto))
 	mux.HandleFunc("GET "+photoPath+"{hash}", s.withUser(s.getPhoto))
 	mux.HandleFunc("GET /api/settings", s.withUser(s.getSettings))
