@@ -1,0 +1,20 @@
+import '@fontsource-variable/onest'
+import { StrictMode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { BrowserRouter } from 'react-router-dom'
+import { App } from './App'
+import { SessionProvider } from './SessionProvider'
+import { StoreProvider } from './StoreProvider'
+import './styles.css'
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <BrowserRouter>
+      <SessionProvider>
+        <StoreProvider>
+          <App />
+        </StoreProvider>
+      </SessionProvider>
+    </BrowserRouter>
+  </StrictMode>,
+)

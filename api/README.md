@@ -1,0 +1,40 @@
+# Plan Tracker API
+
+Go and Postgres. Run everything from this folder.
+
+```
+go run ./cmd/dev                       # local database and API on http://localhost:8080
+go run ./cmd/admin add-user <email>    # create an account (asks for the password)
+go run ./cmd/admin set-password <email>
+go test ./...                          # uses its own temporary database
+```
+
+| Request | What it does |
+|---|---|
+| `GET /api/health` | Checks the server and database |
+| `POST /api/auth/login` | `{ "email", "password" }`. Returns `{ "accessToken", "expiresIn", "user" }` and sets the refresh cookie |
+| `POST /api/auth/refresh` | Uses the refresh cookie. Returns the same as login, and replaces the cookie |
+| `POST /api/auth/logout` | Ends this login |
+| `GET /api/plans` | All your plans, with everything in them |
+| `PUT /api/plans/{id}` | Creates the plan, or replaces it. Send the whole plan, lists included. `money` is optional |
+| `DELETE /api/plans/{id}` | Deletes the plan and everything in it |
+| `POST /api/plans/{id}/money` | `{ "put": [entries], "remove": [ids] }`, changes only those |
+| `POST /api/photos` | The body is the picture. Returns `{ "photo" }`, the address to put in a plan |
+| `GET /api/photos/{hash}` | The picture |
+| `GET /api/settings` | Monthly amount and dollar rate |
+| `PATCH /api/settings` | Changes only the settings you send; null clears one |
+| `PUT /api/backup` | `{ "plans", "settings" }`, replaces everything or changes nothing |
+
+A plan has the same fields as `Plan` in `web/src/lib/types.ts`, except that saving one takes
+`money` (what changed) instead of `transactions` (everything), so two devices can't undo each other's deposits.
+
+Everything except `auth` and `health` needs `Authorization: Bearer <accessToken>`. The access token lives
+15 minutes. The refresh token lives 30 days, is sent only to `/api/auth/`, and works once: using an old one
+again ends that login. After logging out, an access token already handed out works until its 15 minutes end.
+
+Errors are always `{ "error": "message" }`.
+
+There is no registration. Tables are in `internal/db/migrations`: add a new numbered file, and never edit one that has run online.
+
+`cmd/api` is the deployed server. It needs `DATABASE_URL` and `JWT_SECRET`
+(at least 32 characters, `openssl rand -hex 32`). `PORT` is optional.

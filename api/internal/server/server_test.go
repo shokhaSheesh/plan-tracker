@@ -1,0 +1,393 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/bcrypt"
+
+	"plantracker/internal/db"
+	"plantracker/internal/localdb"
+)
+
+var pool *pgxpool.Pool
+
+func TestMain(m *testing.M) {
+	bcryptCost = bcrypt.MinCost
+	os.Exit(withDatabase(m))
+}
+
+func withDatabase(m *testing.M) int {
+	l, err := net.Listen("tcp", "localhost:0")
+	if err != nil {
+		log.Fatal(err)
+	}
+	port := uint32(l.Addr().(*net.TCPAddr).Port)
+	l.Close()
+	dir, err := os.MkdirTemp("", "plans-test")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	stop, err := localdb.Start(dir, port)
+	if err != nil {
+		log.Print(err)
+		return 1
+	}
+	defer stop()
+	ctx := context.Background()
+	if pool, err = db.Open(ctx, localdb.URL(port)); err != nil {
+		log.Print(err)
+		return 1
+	}
+	defer pool.Close()
+	if ran, err := db.Migrate(ctx, pool); err != nil || len(ran) == 0 {
+		log.Print("first migration: ", ran, err)
+		return 1
+	}
+	return m.Run()
+}
+
+const password = "correct horse"
+
+func exec(t *testing.T, sql string, args ...any) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), sql, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func count(t *testing.T, sql string, args ...any) (n int) {
+	t.Helper()
+	if err := pool.QueryRow(t.Context(), sql, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return
+}
+
+func addUser(t *testing.T, email string) {
+	t.Helper()
+	if err := CreateUser(t.Context(), pool, email, password); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// browser is a client with its own cookies.
+type browser struct {
+	t     *testing.T
+	url   string
+	c     *http.Client
+	token string
+}
+
+var secret = []byte("a secret for tests, long enough..")
+
+func newBrowser(t *testing.T) browser {
+	srv := httptest.NewServer(New(pool, secret, false))
+	t.Cleanup(srv.Close)
+	jar, _ := cookiejar.New(nil)
+	return browser{t, srv.URL, &http.Client{Jar: jar}, ""}
+}
+
+func (b browser) raw(method, path, body string, headers ...string) (*http.Response, []byte) {
+	b.t.Helper()
+	req, _ := http.NewRequest(method, b.url+path, strings.NewReader(body))
+	if b.token != "" {
+		req.Header.Set("Authorization", "Bearer "+b.token)
+	}
+	for i := 0; i < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	res, err := b.c.Do(req)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(res.Body)
+	return res, raw
+}
+
+func (b browser) do(method, path, body string, headers ...string) (*http.Response, map[string]string) {
+	b.t.Helper()
+	res, raw := b.raw(method, path, body, headers...)
+	var data map[string]any
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &data); err != nil {
+			b.t.Fatalf("not JSON: %s", raw)
+		}
+	}
+	out := map[string]string{}
+	for k, v := range data {
+		out[k] = fmt.Sprint(v)
+	}
+	return res, out
+}
+
+func (b browser) want(status int, method, path, body string, headers ...string) (*http.Response, map[string]string) {
+	b.t.Helper()
+	res, out := b.do(method, path, body, headers...)
+	if res.StatusCode != status {
+		b.t.Fatalf("%s %s: got %d %v, want %d", method, path, res.StatusCode, out, status)
+	}
+	return res, out
+}
+
+func creds(email, pass string) string { return fmt.Sprintf(`{"email":%q,"password":%q}`, email, pass) }
+
+func TestMigrateTwice(t *testing.T) {
+	if ran, err := db.Migrate(t.Context(), pool); err != nil || len(ran) != 0 {
+		t.Fatal(ran, err)
+	}
+}
+
+func cookieOf(t *testing.T, res *http.Response) *http.Cookie {
+	t.Helper()
+	for _, c := range res.Cookies() {
+		if c.Name == cookieName {
+			return c
+		}
+	}
+	t.Fatal("no refresh cookie")
+	return nil
+}
+
+func TestLoginAndLogout(t *testing.T) {
+	addUser(t, "Login@Example.com")
+	b := newBrowser(t)
+	b.want(200, "GET", "/api/health", "")
+	b.want(401, "GET", "/api/settings", "")
+	b.want(401, "POST", "/api/auth/refresh", "")
+	res, out := b.want(200, "POST", "/api/auth/login", creds(" LOGIN@example.com ", password))
+	if !strings.Contains(out["user"], "login@example.com") || out["expiresIn"] != "900" || len(out) != 3 {
+		t.Fatal("unexpected body", out)
+	}
+	c := cookieOf(t, res)
+	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.MaxAge < 86400 || c.Path != "/api/auth/" {
+		t.Fatal("weak cookie", c)
+	}
+	if n := count(t, `select count(*) from sessions where token_hash = $1`, []byte(c.Value)); n != 0 {
+		t.Fatal("the raw token is stored")
+	}
+	b.want(401, "GET", "/api/settings", "") // the cookie alone opens nothing
+	b.token = out["accessToken"]
+	b.want(200, "GET", "/api/settings", "")
+	b.want(204, "POST", "/api/auth/logout", "")
+	b.want(401, "POST", "/api/auth/refresh", "")
+	b.want(401, "POST", "/api/auth/refresh", "", "Cookie", cookieName+"="+c.Value)
+}
+
+func TestAccessToken(t *testing.T) {
+	b, id := loggedIn(t, "access@example.com")
+	sign := func(m jwt.SigningMethod, key any, sub string, life time.Duration) string {
+		claims := jwt.RegisteredClaims{Subject: sub}
+		if life != 0 {
+			claims.ExpiresAt = jwt.NewNumericDate(time.Now().Add(life))
+		}
+		token, err := jwt.NewWithClaims(m, claims).SignedString(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	b.want(200, "GET", "/api/settings", "")
+	for name, header := range map[string]string{
+		"expired":      "Bearer " + sign(jwt.SigningMethodHS256, secret, id, -time.Second),
+		"never ends":   "Bearer " + sign(jwt.SigningMethodHS256, secret, id, 0),
+		"other secret": "Bearer " + sign(jwt.SigningMethodHS256, []byte("x"), id, time.Hour),
+		"unsigned":     "Bearer " + sign(jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, id, time.Hour),
+		"no user":      "Bearer " + sign(jwt.SigningMethodHS256, secret, "", time.Hour),
+		"not bearer":   "Basic " + b.token,
+		"empty":        "Bearer ",
+	} {
+		if res, _ := b.do("GET", "/api/settings", "", "Authorization", header); res.StatusCode != 401 {
+			t.Error(name, "was accepted")
+		}
+	}
+}
+
+func TestRefresh(t *testing.T) {
+	addUser(t, "refresh@example.com")
+	b := newBrowser(t)
+	res, _ := b.want(200, "POST", "/api/auth/login", creds("refresh@example.com", password))
+	first := cookieName + "=" + cookieOf(t, res).Value
+	res, out := b.want(200, "POST", "/api/auth/refresh", "")
+	second := cookieName + "=" + cookieOf(t, res).Value
+	if first == second {
+		t.Fatal("the refresh token was not replaced")
+	}
+	b.token = out["accessToken"]
+	b.want(200, "GET", "/api/settings", "")
+
+	// Another tab with the old token at the same moment still works, and doesn't replace the new one.
+	raw := newBrowser(t)
+	if res, _ = raw.want(200, "POST", "/api/auth/refresh", "", "Cookie", first); len(res.Cookies()) != 0 {
+		t.Fatal("the old token got a new cookie")
+	}
+	// Later, the old token means somebody copied it: that login ends for everyone.
+	exec(t, `update sessions set rotated_at = now() - interval '2 minutes' where user_id = (select id from users where email = 'refresh@example.com')`)
+	raw.want(401, "POST", "/api/auth/refresh", "", "Cookie", first)
+	raw.want(401, "POST", "/api/auth/refresh", "", "Cookie", second)
+}
+
+func TestRefreshAtOnce(t *testing.T) {
+	addUser(t, "tabs@example.com")
+	b := newBrowser(t)
+	res, _ := b.want(200, "POST", "/api/auth/login", creds("tabs@example.com", password))
+	cookie := cookieName + "=" + cookieOf(t, res).Value
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	replaced := 0
+	for range 8 {
+		wg.Go(func() {
+			res, _ := newBrowser(t).do("POST", "/api/auth/refresh", "", "Cookie", cookie)
+			mu.Lock()
+			defer mu.Unlock()
+			if res.StatusCode != 200 {
+				t.Error("refused", res.StatusCode)
+			}
+			replaced += len(res.Cookies())
+		})
+	}
+	wg.Wait()
+	if replaced != 1 {
+		t.Fatal("replaced", replaced, "times")
+	}
+}
+
+func TestSecureCookie(t *testing.T) {
+	addUser(t, "secure@example.com")
+	w := httptest.NewRecorder()
+	New(pool, secret, true).ServeHTTP(w, httptest.NewRequest("POST", "/api/auth/login", strings.NewReader(creds("secure@example.com", password))))
+	if w.Code != 200 || !w.Result().Cookies()[0].Secure {
+		t.Fatal(w.Code, w.Result().Cookies())
+	}
+}
+
+func TestBadLogins(t *testing.T) {
+	addUser(t, "bad@example.com")
+	b := newBrowser(t)
+	_, wrong := b.want(401, "POST", "/api/auth/login", creds("bad@example.com", "wrong password"))
+	_, unknown := b.want(401, "POST", "/api/auth/login", creds("nobody@example.com", password))
+	if wrong["error"] != unknown["error"] {
+		t.Fatal("the message reveals which emails exist")
+	}
+	b.want(400, "POST", "/api/auth/login", `{"email":"bad@example.com"}`)
+	b.want(400, "POST", "/api/auth/login", `nope`)
+	b.want(413, "POST", "/api/auth/login", creds("bad@example.com", strings.Repeat("x", 5000)))
+	b.want(404, "POST", "/api/register", "{}")
+}
+
+func TestTooManyTries(t *testing.T) {
+	addUser(t, "guess@example.com")
+	addUser(t, "other@example.com")
+	b := newBrowser(t)
+	var mu sync.Mutex
+	got := map[int]int{}
+	var wg sync.WaitGroup
+	for range 15 {
+		wg.Go(func() {
+			res, _ := b.do("POST", "/api/auth/login", creds("guess@example.com", "wrong password"))
+			mu.Lock()
+			got[res.StatusCode]++
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	if got[401] > maxAttempts || got[429] < 5 || got[401]+got[429] != 15 {
+		t.Fatal("wrong limits", got)
+	}
+	b.want(429, "POST", "/api/auth/login", creds("guess@example.com", password))
+	b.want(200, "POST", "/api/auth/login", creds("other@example.com", password))
+	exec(t, `update login_attempts set at = at - interval '16 minutes'`)
+	b.want(200, "POST", "/api/auth/login", creds("guess@example.com", password))
+}
+
+func TestRefreshTokenExpires(t *testing.T) {
+	addUser(t, "expiry@example.com")
+	b := newBrowser(t)
+	b.want(200, "POST", "/api/auth/login", creds("expiry@example.com", password))
+	set := `update sessions set expires_at = now() + $1::interval where user_id = (select id from users where email = 'expiry@example.com')`
+	exec(t, set, "2 days")
+	b.want(200, "POST", "/api/auth/refresh", "")
+	if count(t, `select count(*) from sessions s join users u on u.id = s.user_id where email = 'expiry@example.com' and expires_at > now() + interval '29 days'`) != 1 {
+		t.Fatal("using it didn't extend it")
+	}
+	exec(t, set, "-1 second")
+	b.want(401, "POST", "/api/auth/refresh", "")
+}
+
+func TestSetPassword(t *testing.T) {
+	addUser(t, "change@example.com")
+	b := newBrowser(t)
+	b.want(200, "POST", "/api/auth/login", creds("change@example.com", password))
+	if err := SetPassword(t.Context(), pool, "change@example.com", "a new password"); err != nil {
+		t.Fatal(err)
+	}
+	b.want(401, "POST", "/api/auth/refresh", "")
+	b.want(401, "POST", "/api/auth/login", creds("change@example.com", password))
+	b.want(200, "POST", "/api/auth/login", creds("change@example.com", "a new password"))
+	if SetPassword(t.Context(), pool, "missing@example.com", password) == nil {
+		t.Fatal("changed a missing account")
+	}
+}
+
+func TestCreateUserChecks(t *testing.T) {
+	addUser(t, "twice@example.com")
+	for _, c := range [][2]string{{"TWICE@example.com", password}, {"nope", password}, {"short@example.com", "short"}, {"long@example.com", strings.Repeat("x", 73)}} {
+		if CreateUser(t.Context(), pool, c[0], c[1]) == nil {
+			t.Error("accepted", c[0])
+		}
+	}
+}
+
+func TestOtherSitesRefused(t *testing.T) {
+	b := newBrowser(t)
+	b.want(403, "POST", "/api/auth/logout", "", "Sec-Fetch-Site", "cross-site")
+	b.want(204, "POST", "/api/auth/logout", "", "Sec-Fetch-Site", "same-origin")
+}
+
+func TestPlanTables(t *testing.T) {
+	addUser(t, "one@example.com")
+	addUser(t, "two@example.com")
+	id := func(email string) (id string) {
+		if err := pool.QueryRow(t.Context(), `select id from users where email = $1`, email).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	one, two := id("one@example.com"), id("two@example.com")
+	for _, u := range []string{one, two} { // the same plan id for both users
+		exec(t, `insert into plans (user_id, id, title, currency, budget, priority, status, created_on) values ($1, 'trip', 'Trip', 'USD', 90000, 2, 'active', '2026-12-31')`, u)
+	}
+	exec(t, `insert into plan_items values ($1, 'trip', 'hotel', 0, 'Hotel', 50000)`, one)
+	spend := `insert into transactions (user_id, plan_id, id, position, kind, date, amount, item_id) values ($1, 'trip', 't1', 0, 'spend', '2026-12-31', 100, 'hotel')`
+	exec(t, spend, one)
+	if _, err := pool.Exec(t.Context(), spend, two); err == nil {
+		t.Fatal("spending used another user's budget item")
+	}
+	exec(t, `delete from plan_items where user_id = $1`, one)
+	if count(t, `select count(*) from transactions where user_id = $1 and plan_id = 'trip' and item_id is null`, one) != 1 {
+		t.Fatal("deleting an item lost its spending")
+	}
+	exec(t, `delete from users where id = $1`, one)
+	if count(t, `select count(*) from plans where user_id = $1`, one)+count(t, `select count(*) from transactions where user_id = $1`, one) != 0 {
+		t.Fatal("data left behind")
+	}
+	if count(t, `select count(*) from plans where user_id = $1`, two) != 1 {
+		t.Fatal("another user's plan was deleted")
+	}
+}
