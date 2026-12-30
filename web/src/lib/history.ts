@@ -53,9 +53,13 @@ export function describe(c: Change, format: (n: number, currency: Currency) => s
     ...gone(a.steps, b.steps).map((s) => `Added the step ${s.title}`),
     ...gone(b.steps, a.steps).map((s) => `Removed the step ${s.title}`),
     ...both(b.steps, a.steps).map(([x, y]) => (x.done === y.done ? `Renamed the step ${x.title} to ${y.title}` : `Marked ${y.title} as ${y.done ? 'done' : 'not done'}`)),
-    ...gone(a.items, b.items).map((i) => `Added the budget item ${i.title}, ${money(i.planned)}`),
+    ...gone(a.items, b.items).map((i) => `Added the budget item ${i.title}, ${money(i.planned)}${i.due ? ` by ${day(i.due)}` : ''}`),
     ...items.map((i) => `Removed the budget item ${i.title}`),
-    ...both(b.items, a.items).map(([x, y]) => (x.planned === y.planned ? `Renamed the budget item ${x.title} to ${y.title}` : `Budget item ${y.title}: ${money(x.planned)} to ${money(y.planned)}`)),
+    ...both(b.items, a.items).flatMap(([x, y]) => [
+      ...(x.title === y.title ? [] : [`Renamed the budget item ${x.title} to ${y.title}`]),
+      ...(x.planned === y.planned ? [] : [`Budget item ${y.title}: ${money(x.planned)} to ${money(y.planned)}`]),
+      ...(x.due === y.due ? [] : [`Date of ${y.title}: ${day(x.due)} to ${day(y.due)}`]),
+    ]),
     ...gone(a.links, b.links).map((l) => `Added a link to ${hostOf(l.url)}`),
     ...gone(b.links, a.links).map((l) => `Removed a link to ${hostOf(l.url)}`),
   )

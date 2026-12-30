@@ -1,4 +1,5 @@
-import { addMonths, fromISO, today, toISO } from './dates'
+import { addMonths, fromISO, today } from './dates'
+import { postpone } from './summary'
 import type { Currency, Plan } from './types'
 import { planYear, planYears } from './years'
 
@@ -43,6 +44,6 @@ export const nextYear = (year: number, now: Date = today()) => Math.max(year + 1
 
 export function moveToYear(plan: Plan, year: number): Plan {
   if (!plan.deadline) return plan
-  const d = fromISO(plan.deadline)
-  return { ...plan, deadline: toISO(addMonths(d, (year - d.getFullYear()) * 12)) }
+  const years = year - fromISO(plan.deadline).getFullYear()
+  return postpone(plan, (d) => addMonths(d, years * 12))
 }

@@ -20,7 +20,13 @@ test('says what changed', () => {
 })
 test('a removed budget item does not also list its spending', () => {
   const spend = { ...tx, kind: 'spend' as const, itemId: 'i' }
-  expect(say(change({ items: [{ id: 'i', title: 'Hotel', planned: 5 }], transactions: [spend] }, { transactions: [{ ...spend, itemId: undefined }] }), formatMoney)).toEqual(['Removed the budget item Hotel'])
+  expect(say(change({ items: [{ id: 'i', title: 'Hotel', planned: 5, due: null }], transactions: [spend] }, { transactions: [{ ...spend, itemId: undefined }] }), formatMoney)).toEqual(['Removed the budget item Hotel'])
+})
+test('says when a budget item got another date', () => {
+  const item = { id: 'i', title: 'Hotel', planned: 50_000, due: null }
+  expect(say(change({ items: [item] }, { items: [{ ...item, planned: 60_000, due: '2027-03-01' }] }), formatMoney))
+    .toEqual(['Budget item Hotel: $500 to $600', 'Date of Hotel: none to 1 Mar 2027'])
+  expect(say(change({}, { items: [{ ...item, due: '2027-03-01' }] }), formatMoney)).toEqual(['Added the budget item Hotel, $500 by 1 Mar 2027'])
 })
 test('long lists are cut', () => {
   const steps = Array.from({ length: 9 }, (_, i) => ({ id: String(i), title: `S${i}`, done: false }))

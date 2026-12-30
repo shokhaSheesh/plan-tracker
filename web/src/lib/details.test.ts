@@ -8,7 +8,7 @@ const tx = (id: string, amount: number, itemId?: string) => ({ id, kind: 'spend'
 const plan: Plan = {
   id: 'p', title: 'Trip', category: '', note: '', currency: 'USD', budget: 1000, priority: 1, status: 'done', createdOn: '2024-01-01', deadline: '2024-02-29',
   saveFrom: '2024-01-15', steps: [{ id: 's', title: 'Book', done: true }], links: [{ id: 'l', url: 'https://a.com/' }], photo: 'data:image/jpeg;base64,x',
-  items: [{ id: 'a', title: 'Flight', planned: 300 }, { id: 'b', title: 'Hotel', planned: 500 }],
+  items: [{ id: 'a', title: 'Flight', planned: 300, due: null }, { id: 'b', title: 'Hotel', planned: 500, due: null }],
   transactions: [{ ...tx('0', 900), kind: 'deposit' }, tx('1', 200, 'a'), tx('2', 150, 'a'), tx('3', 40), tx('4', 5, 'gone')],
 }
 

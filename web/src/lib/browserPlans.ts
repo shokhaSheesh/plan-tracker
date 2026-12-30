@@ -13,7 +13,7 @@ export function readBrowserPlans(): Backup | null {
   try {
     const plans = (JSON.parse(localStorage.getItem(PLANS) ?? '[]') as Plan[])
       // The oldest ones were saved without these fields.
-      .map((p) => ({ ...p, items: p.items ?? [], links: p.links ?? [], photo: p.photo ?? null, saveFrom: p.saveFrom ?? null }))
+      .map((p) => ({ ...p, items: (p.items ?? []).map((i) => ({ ...i, due: i.due ?? null })), links: p.links ?? [], photo: p.photo ?? null, saveFrom: p.saveFrom ?? null }))
     return plans.length > 0 ? { plans, settings: readSettings(JSON.parse(localStorage.getItem(SETTINGS) ?? 'null')) } : null
   } catch {
     return null

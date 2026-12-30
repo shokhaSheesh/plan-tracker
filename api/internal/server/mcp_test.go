@@ -253,6 +253,35 @@ func TestAgentPlans(t *testing.T) {
 	}
 }
 
+func TestAgentItemDates(t *testing.T) {
+	b, _ := loggedIn(t, "agent-dates@example.com")
+	c := b.agent(true)
+	in := func(months int) string { return addMonths(day(today()), months).Format(time.DateOnly) }
+	var p fullPlan
+	c.ok("create_plan", fmt.Sprintf(`{"title":"Bodrum","budget":1800,"currency":"USD","deadline":%q,"budget_items":[
+		{"title":"Hotel","planned":900,"due":%q},{"title":"Food","planned":700}]}`, in(6), in(2)), &p)
+	if p.Items[0].Due != in(2) || p.Items[1].Due != "" || p.Monthly != 450 {
+		t.Fatalf("%+v", p)
+	}
+	id := fmt.Sprintf(`"plan_id":%q`, p.ID)
+	change := func(due string) string {
+		return fmt.Sprintf(`{%s,"change":[{"id":%q,"due":%q}]}`, id, p.Items[0].ID, due)
+	}
+	c.refused("update_budget_items", change(in(7)), "after the plan's deadline")
+	c.refused("update_budget_items", change("soon"), "must be a date")
+	c.refused("update_plan", `{`+id+`,"deadline":""}`, `the budget item "Hotel" is due`)
+	c.ok("update_budget_items", change(in(3)), &p)
+	if p.Items[0].Due != in(3) || p.Items[0].Planned != 900 || p.Monthly != 300 {
+		t.Fatalf("%+v", p)
+	}
+	remove := change("")
+	p = fullPlan{}
+	c.ok("update_budget_items", remove, &p)
+	if p.Items[0].Due != "" || b.stored()[0].Items[0].Due != nil {
+		t.Fatalf("%+v", p.Items)
+	}
+}
+
 func TestAgentMoney(t *testing.T) {
 	b, _ := loggedIn(t, "agent-money@example.com")
 	b.put(204, trip())
@@ -329,5 +358,26 @@ func TestAgentList(t *testing.T) {
 	c.ok("list_plans", `{}`, &out)
 	if len(out.Totals) != 2 || out.Totals[0].Currency != "UZS" || out.Totals[1].Left != 20_000 || out.Totals[1].Monthly != 1_667 {
 		t.Fatalf("%+v", out.Totals)
+	}
+}
+
+// A host charges for a request as long as it is open, and cuts it off in the end.
+func TestAgentRequestsEnd(t *testing.T) {
+	b, _ := loggedIn(t, "agent-listen@example.com")
+	key, _ := b.key(true)
+	c, err := connect(t, b.url, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tools := c.InitializeResult().Capabilities.Tools; tools == nil || tools.ListChanged {
+		t.Fatal("says the tools can change")
+	}
+	const version = "2026-07-28"
+	b.token, b.c.Timeout = key, 5*time.Second
+	_, raw := b.raw("POST", "/api/mcp", `{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{"notifications":{"toolsListChanged":true},
+		"_meta":{"io.modelcontextprotocol/protocolVersion":"`+version+`","io.modelcontextprotocol/clientInfo":{"name":"t","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}`,
+		"Content-Type", "application/json", "Accept", "application/json, text/event-stream", "MCP-Protocol-Version", version, "Mcp-Method", "subscriptions/listen")
+	if !strings.Contains(string(raw), `"code":-32601`) { // method not found
+		t.Fatal(string(raw))
 	}
 }

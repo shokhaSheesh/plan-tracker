@@ -51,6 +51,8 @@ type Item struct {
 	ID      string `json:"id"`
 	Title   string `json:"title"`
 	Planned int64  `json:"planned"`
+	// When it must be paid, or null for the plan's deadline
+	Due *string `json:"due"`
 }
 
 type Link struct {
@@ -145,7 +147,7 @@ func loadPlans(ctx context.Context, db interface {
 			to_char(created_on, 'YYYY-MM-DD'), to_char(deadline, 'YYYY-MM-DD'), to_char(save_from, 'YYYY-MM-DD'),
 			(select coalesce(json_agg(json_build_object('id', id, 'title', title, 'done', done) order by position), '[]')
 				from plan_steps where user_id = p.user_id and plan_id = p.id),
-			(select coalesce(json_agg(json_build_object('id', id, 'title', title, 'planned', planned) order by position), '[]')
+			(select coalesce(json_agg(json_build_object('id', id, 'title', title, 'planned', planned, 'due', to_char(due, 'YYYY-MM-DD')) order by position), '[]')
 				from plan_items where user_id = p.user_id and plan_id = p.id),
 			(select coalesce(json_agg(json_build_object('id', id, 'url', url) order by position), '[]')
 				from plan_links where user_id = p.user_id and plan_id = p.id),
@@ -187,7 +189,7 @@ func savePlan(ctx context.Context, tx pgx.Tx, userID string, p Plan) error {
 		rows                          any
 	}{
 		{"plan_steps", "title, done", "title text, done boolean", "title = excluded.title, done = excluded.done", p.Steps},
-		{"plan_items", "title, planned", "title text, planned bigint", "title = excluded.title, planned = excluded.planned", p.Items},
+		{"plan_items", "title, planned, due", "title text, planned bigint, due date", "title = excluded.title, planned = excluded.planned, due = excluded.due", p.Items},
 		{"plan_links", "url", "url text", "url = excluded.url", p.Links},
 	} {
 		if _, err := tx.Exec(ctx, fmt.Sprintf(`
@@ -238,7 +240,7 @@ func (p Plan) check() error {
 			return s.ID, checkText("step title", s.Title, 1, maxTitle)
 		}),
 		checkRows("items", p.Items, maxRows, func(i Item) (string, error) {
-			return i.ID, firstErr(checkText("item title", i.Title, 1, maxTitle), checkAmount("planned", i.Planned))
+			return i.ID, firstErr(checkText("item title", i.Title, 1, maxTitle), checkAmount("planned", i.Planned), p.checkDue(i))
 		}),
 		checkRows("links", p.Links, maxRows, func(l Link) (string, error) {
 			// Only web addresses, so a link can never run code.
@@ -248,6 +250,23 @@ func (p Plan) check() error {
 			return l.ID, checkText("link", l.URL, 1, maxURL)
 		}))
 	return firstErr(errs...)
+}
+
+// checkDue keeps item dates inside the plan: its deadline is the last day anything is paid.
+func (p Plan) checkDue(i Item) error {
+	if i.Due == nil {
+		return nil
+	}
+	if err := checkDate("the date of a budget item", *i.Due); err != nil {
+		return err
+	}
+	if p.Deadline == nil {
+		return fmt.Errorf("the budget item %q is due %s, so the plan needs a deadline", i.Title, *i.Due)
+	}
+	if *i.Due > *p.Deadline {
+		return fmt.Errorf("the budget item %q is due %s, which is after the plan's deadline %s", i.Title, *i.Due, *p.Deadline)
+	}
+	return nil
 }
 
 // firstErr returns the first real error.

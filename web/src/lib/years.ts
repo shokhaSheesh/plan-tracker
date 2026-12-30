@@ -1,5 +1,6 @@
 import { DAY, fromISO, latest, payments, today } from './dates'
 import { roundUp, savingStart } from './summary'
+import { level, targets } from './targets'
 import type { Plan } from './types'
 
 export type YearFilter = number | 'all'
@@ -47,15 +48,18 @@ export function yearPart(plan: Plan, year: YearFilter, now: Date = today()): Yea
   const net = (test: (y: number) => boolean) => plan.transactions.reduce((n, t) =>
     t.kind === 'spend' || !test(Math.max(years[0], fromISO(t.date).getFullYear())) ? n : n + (t.kind === 'deposit' ? t.amount : -t.amount), 0)
 
-  /** Shares an amount over the payments from one year on, and returns the part of year y */
-  const share = (amount: number, from: Date, y: number): number | null => {
+  const goals = targets(plan, now)
+  /** Shares what is not saved yet over the payments from one day on, and returns the part of year y */
+  const share = (already: number, from: Date, y: number): number | null => {
+    const amount = Math.max(0, plan.budget - already)
     const all = payments(from, deadline)
+    const points = goals.map((t) => ({ at: Math.max(1, payments(from, fromISO(t.due))), total: t.total - already }))
     const until = (day: Date) => Math.min(all, payments(from, day))
     if (until(jan(y + 1)) === until(jan(y))) return null
-    const sum = (n: number) => (n === all ? amount : Math.min(amount, roundUp((amount * n) / all, plan.currency)))
+    const sum = (n: number) => (n === all ? amount : Math.min(amount, roundUp(level(points, n), plan.currency)))
     return sum(until(jan(y + 1))) - sum(until(jan(y)))
   }
-  const fixed = (y: number) => share(Math.max(0, plan.budget - net((x) => x < y)), latest(start, jan(y)), y)
+  const fixed = (y: number) => share(net((x) => x < y), latest(start, jan(y)), y)
 
   const current = currentYear(now)
   const saved = net((y) => y === year)
@@ -64,8 +68,8 @@ export function yearPart(plan: Plan, year: YearFilter, now: Date = today()): Yea
   else if (year <= current) target = fixed(year)
   else {
     const met = years.includes(current) ? fixed(current) ?? 0 : 0
-    const left = plan.budget - net((y) => y < current) - Math.max(met, net((y) => y === current))
-    target = share(Math.max(0, left), latest(start, jan(current + 1)), year)
+    const already = net((y) => y < current) + Math.max(met, net((y) => y === current))
+    target = share(already, latest(start, jan(current + 1)), year)
   }
   if (target === null) return null
   return { year, target, saved, percent: target > 0 ? Math.max(0, Math.min(100, Math.floor((saved / target) * 100))) : 100 }

@@ -201,7 +201,7 @@ section > h2 + .mute:last-child, section > .title + .mute { margin-top: 8px; }
 .chart text { font-size: 13px; fill: var(--mute); }
 .chart .rule { stroke: var(--line); }
 .chart .area { fill: var(--field); }
-.chart .needed { stroke: var(--mute); stroke-width: 2; stroke-dasharray: 5 5; }
+.chart .needed { fill: none; stroke: var(--mute); stroke-width: 2; stroke-dasharray: 5 5; }
 .chart .saved { fill: none; stroke: var(--save); stroke-width: 3; stroke-linejoin: round; }
 .chart .dot { fill: var(--save); stroke: var(--bg); stroke-width: 2; }
 .photo { position: relative; margin: 4px 0 20px; }
@@ -233,6 +233,8 @@ section > h2 + .mute:last-child, section > .title + .mute { margin-top: 8px; }
 .step input:checked + span { color: var(--mute); text-decoration: line-through; }
 .add-step { display: flex; gap: 8px; margin-top: 12px; }
 .note { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.entry .track + .small { margin-top: 6px; }
 
 /* Monthly */
 .lead { margin-top: 10px; max-width: 68ch; color: var(--mute); }

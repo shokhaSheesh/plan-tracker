@@ -13,12 +13,14 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const instructions = `Plan Tracker holds the user's plans: things they save money for, each with a budget, a deadline and a history of money.
 Amounts are normal numbers in the plan's own currency: so'm for UZS (whole numbers), dollars for USD (at most 2 decimals). Never add UZS and USD together.
 Dates are YYYY-MM-DD.
+When parts of one goal are paid at different times, such as the hotel in March and the flight in May, make one plan and give its budget items due dates. Moving a plan's deadline doesn't move its items.
 Get ids from list_plans or get_plan; don't guess them.
 Before adding money, make sure the amount, currency and plan are what the user said. If two plans could match, ask.
 Plans can't be deleted here. To drop one, set its status to cancelled.
@@ -40,7 +42,17 @@ func (s *Server) mcp() http.Handler {
 			return nil
 		}
 		srv := mcp.NewServer(&mcp.Implementation{Name: "plan-tracker", Title: "Plan Tracker", Version: "1.0.0"},
-			&mcp.ServerOptions{Instructions: instructions, SchemaCache: cache, Capabilities: &mcp.ServerCapabilities{}})
+			&mcp.ServerOptions{Instructions: instructions, SchemaCache: cache, Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}})
+		// The tools never change, so there is nothing to wait for. Without this, an agent that asks to be told
+		// about changes keeps a request open until the host cuts it off.
+		srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+				if method == "subscriptions/listen" {
+					return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "nothing to listen to: the tools never change"}
+				}
+				return next(ctx, method, req)
+			}
+		})
 		t := tools{s, a.userID, a.name}
 		addTool(srv, readOnly, "list_plans", "List plans", "Lists the plans with what is saved, what is left and what to save each month, and the totals per currency. Use needs_attention to see only what is late or behind.", t.list)
 		addTool(srv, readOnly, "get_plan", "Get a plan", "Shows one plan with its steps, budget items, links and money history.", t.get)
@@ -49,7 +61,7 @@ func (s *Server) mcp() http.Handler {
 			addTool(srv, changes, "update_plan", "Change a plan", "Changes only the fields you send. To drop a plan, set status to cancelled.", t.update)
 			addTool(srv, adds, "add_money", "Add, withdraw or spend money", "Records money in a plan: deposit adds to its savings, withdraw takes savings back out, spend records paying for something from what is saved.", t.money)
 			addTool(srv, changes, "update_steps", "Change steps", "Adds steps to a plan's checklist, and marks steps as done or not done.", t.steps)
-			addTool(srv, changes, "update_budget_items", "Change budget items", "Adds or changes the items a plan's budget is split into, such as flights and hotel.", t.items)
+			addTool(srv, changes, "update_budget_items", "Change budget items", "Adds or changes the items a plan's budget is split into, such as flights and hotel, and when each must be paid.", t.items)
 			addTool(srv, adds, "add_links", "Add links", "Adds web links to a plan.", t.links)
 		}
 		return srv
@@ -107,7 +119,7 @@ type briefPlan struct {
 	Spent    float64 `json:"spent"`
 	// What can be withdrawn or spent
 	Available float64 `json:"available"`
-	Monthly   float64 `json:"save_each_month" jsonschema:"what to save each month to meet the deadline, from save_from if that is later"`
+	Monthly   float64 `json:"save_each_month" jsonschema:"what to save each month to meet the deadline and the dates of budget items, from save_from if that is later. It can fall once an early item is paid for"`
 	Pace      string  `json:"pace,omitempty" jsonschema:"overdue, behind, slightly_behind, on_track, starts_later or fully_saved; only for active plans with a deadline or fully saved ones"`
 	Deadline  string  `json:"deadline,omitempty"`
 	DaysLeft  *int    `json:"days_left,omitempty"`
@@ -136,6 +148,7 @@ type itemOut struct {
 	Title   string  `json:"title"`
 	Planned float64 `json:"planned"`
 	Spent   float64 `json:"spent"`
+	Due     string  `json:"due,omitempty" jsonschema:"when it must be paid, if before the plan's deadline"`
 }
 
 type moneyOut struct {
@@ -208,7 +221,11 @@ func full(p StoredPlan, now string) fullPlan {
 		out.Money = append(out.Money, moneyOut{t.Kind, t.Date, fromMinor(t.Amount, p.Currency), t.Note, item})
 	}
 	for _, i := range p.Items {
-		out.Items = append(out.Items, itemOut{i.ID, i.Title, fromMinor(i.Planned, p.Currency), fromMinor(spent[i.ID], p.Currency)})
+		item := itemOut{ID: i.ID, Title: i.Title, Planned: fromMinor(i.Planned, p.Currency), Spent: fromMinor(spent[i.ID], p.Currency)}
+		if i.Due != nil {
+			item.Due = *i.Due
+		}
+		out.Items = append(out.Items, item)
 	}
 	for _, l := range p.Links {
 		out.Links = append(out.Links, l.URL)
@@ -313,6 +330,7 @@ type createIn struct {
 type newItem struct {
 	Title   string  `json:"title"`
 	Planned float64 `json:"planned" jsonschema:"planned cost, in the plan's currency"`
+	Due     string  `json:"due,omitempty" jsonschema:"YYYY-MM-DD when it must be paid, if before the plan's deadline. The plan needs a deadline"`
 }
 
 func (t tools) create(ctx context.Context, in createIn) (fullPlan, error) {
@@ -506,6 +524,7 @@ type changeItem struct {
 	ID      string   `json:"id"`
 	Title   *string  `json:"title,omitempty"`
 	Planned *float64 `json:"planned,omitempty"`
+	Due     *string  `json:"due,omitempty" jsonschema:"YYYY-MM-DD when it must be paid, or an empty text to remove it"`
 }
 
 func (t tools) items(ctx context.Context, in itemsIn) (fullPlan, error) {
@@ -524,6 +543,9 @@ func (t tools) items(ctx context.Context, in itemsIn) (fullPlan, error) {
 					return err
 				}
 				p.Items[i].Planned = planned
+			}
+			if c.Due != nil {
+				p.Items[i].Due = optional(*c.Due)
 			}
 		}
 		return p.addItems(in.Add)
@@ -554,7 +576,7 @@ func (p *StoredPlan) addItems(items []newItem) error {
 		if err != nil {
 			return err
 		}
-		p.Items = append(p.Items, Item{ID: rand.Text(), Title: strings.TrimSpace(i.Title), Planned: planned})
+		p.Items = append(p.Items, Item{ID: rand.Text(), Title: strings.TrimSpace(i.Title), Planned: planned, Due: optional(i.Due)})
 	}
 	return nil
 }

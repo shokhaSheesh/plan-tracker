@@ -1,11 +1,22 @@
-import { addMonths, fromISO, latest, payments, today, toISO } from './dates'
-import { roundUp, savingStart, summarize } from './summary'
+import { addDays, addMonths, daysBetween, fromISO, latest, payments, today, toISO } from './dates'
+import { postpone, roundUp, savingStart, summarize } from './summary'
+import { targets } from './targets'
 import { MINOR } from './money'
 import { convert } from './rate'
 import type { Plan, Settings } from './types'
 
-/** left is in the currency of the monthly amount */
-interface Need { plan: Plan; left: number; due: Date; from: Date }
+/** What a plan still needs, in the currency of the monthly amount */
+interface Need {
+  /** With the dates it has now */
+  plan: Plan
+  /** With the dates that are suggested */
+  moved: Plan
+  left: number
+  due: Date
+  from: Date
+  /** What is left, split by the dates it is needed on. Earliest first */
+  parts: { due: Date; left: number }[]
+}
 
 export interface FundingRow {
   plan: Plan
@@ -13,6 +24,8 @@ export interface FundingRow {
   left: number
   /** Suggested deadline when the current one can't be met; null when it can */
   moveTo: string | null
+  /** The plan with that deadline, and its item dates moved along */
+  moved: Plan | null
   /** No deadline within 50 years works */
   impossible: boolean
   /** How much of the next month's money goes here, in the currency of that money */
@@ -26,12 +39,15 @@ export interface Funding { rows: FundingRow[]; fits: boolean; spare: number }
 
 const byDue = (a: Need, b: Need) => a.due.getTime() - b.due.getTime()
 
+const partsOf = (needs: Need[]) =>
+  needs.flatMap((need) => need.parts.map((p) => ({ ...p, need, from: need.from }))).sort((a, b) => a.due.getTime() - b.due.getTime())
+
 /**
  * Paying the earliest deadline first meets every deadline whenever that is possible at all. It is possible
  * when, from each day that saving begins, the plans that begin and end after it fit in the time between.
  */
 function reachable(needs: Need[], perMonth: number, now: Date): boolean {
-  const ordered = needs.toSorted(byDue)
+  const ordered = partsOf(needs)
   const starts = new Set(needs.map((n) => latest(now, n.from).getTime()))
   return [...starts].every((start) => {
     const day = new Date(start)
@@ -48,9 +64,22 @@ export function checkFunding(plans: Plan[], capacity: NonNullable<Settings['capa
   const { currency, amount: perMonth } = capacity
   const open = plans.filter((p) => p.status === 'active' && p.deadline && summarize(p, now).left > 0)
   if (som === null && open.some((p) => p.currency !== currency)) return null
-  const needs = open
-    .map((plan): Need => ({ plan, left: convert(summarize(plan, now).left, plan.currency, currency, som ?? 1), due: fromISO(plan.deadline!), from: fromISO(savingStart(plan)) }))
-    .sort(byDue)
+  const needOf = (plan: Plan, moved: Plan): Need => {
+    const from = fromISO(savingStart(moved))
+    const { saved } = summarize(moved, now)
+    // An item that is late, or due before saving begins, is paid for with the first payment.
+    const first = addDays(latest(now, from), 1)
+    let before = 0
+    const parts: Need['parts'] = []
+    for (const t of targets(moved, now)) {
+      const total = convert(Math.max(0, t.total - saved), plan.currency, currency, som ?? 1)
+      const due = fromISO(t.due)
+      if (total > before) parts.push({ due: t.due === moved.deadline ? due : latest(due, first), left: total - before })
+      before = Math.max(before, total)
+    }
+    return { plan, moved, left: before, due: fromISO(moved.deadline!), from, parts }
+  }
+  const needs = open.map((plan) => needOf(plan, plan)).sort(byDue)
 
   // Take plans in deadline order. When they stop fitting, set aside the least important one.
   let kept: Need[] = []
@@ -68,10 +97,10 @@ export function checkFunding(plans: Plan[], capacity: NonNullable<Settings['capa
   const impossible: Need[] = []
   aside.sort((a, b) => b.plan.priority - a.plan.priority || byDue(a, b))
   for (const need of aside) {
-    const from = need.due < now ? now : need.due
+    const late = Math.max(0, daysBetween(need.due, now))
     let placed: Need | null = null
     for (let k = 0; k <= 600 && !placed; k++) {
-      const moved = { ...need, due: k || need.due < now ? addMonths(from, k) : need.due }
+      const moved = k || late ? needOf(need.plan, postpone(need.plan, (d) => addMonths(addDays(d, late), k), now)) : need
       if (reachable([...kept, moved], perMonth, now)) placed = moved
     }
     if (placed) kept.push(placed)
@@ -80,20 +109,30 @@ export function checkFunding(plans: Plan[], capacity: NonNullable<Settings['capa
   kept.sort(byDue)
 
   // Spread evenly when that fits in a month, otherwise pay the earliest deadlines first.
-  const even = kept.map((n) => Math.min(n.left, n.left / Math.max(1, payments(latest(now, n.from), n.due))))
+  const even = kept.map((n) => {
+    let total = 0
+    return Math.max(...n.parts.map((p) => (total += p.left) / Math.max(1, payments(latest(now, n.from), p.due))))
+  })
   const spread = even.reduce((a, b) => a + b, 0) <= perMonth
+  const waits = (n: Need) => n.from >= addMonths(now, 1)
   let money = perMonth
+  const first = new Map<Need, number>()
+  if (!spread) for (const { need, left } of partsOf(kept.filter((n) => !waits(n)))) {
+    const pay = Math.min(money, left)
+    first.set(need, (first.get(need) ?? 0) + pay)
+    money -= pay
+  }
   const ownLeft = (p: Plan) => summarize(p, now).left
   const rows = kept.map((n, i): FundingRow => {
-    const startsOn = n.from >= addMonths(now, 1) ? toISO(n.from) : null
-    const next = startsOn ? 0 : Math.min(money, n.left, spread ? roundUp(even[i], currency) : n.left)
-    money -= next
-    const due = toISO(n.due)
+    const startsOn = waits(n) ? toISO(n.from) : null
+    const next = startsOn ? 0 : spread ? Math.min(money, n.left, roundUp(even[i], currency)) : first.get(n) ?? 0
+    if (spread) money -= next
+    const moveTo = n.moved.deadline === n.plan.deadline ? null : n.moved.deadline
     const left = ownLeft(n.plan)
     const unit = MINOR[n.plan.currency]
     const nextOwn = next === n.left ? left : Math.min(left, Math.round(convert(next, currency, n.plan.currency, som ?? 1) / unit) * unit)
-    return { plan: n.plan, left, moveTo: due === n.plan.deadline ? null : due, impossible: false, next, nextOwn, startsOn }
+    return { plan: n.plan, left, moveTo, moved: moveTo ? n.moved : null, impossible: false, next, nextOwn, startsOn }
   })
-  rows.push(...impossible.map((n) => ({ plan: n.plan, left: ownLeft(n.plan), moveTo: null, impossible: true, next: 0, nextOwn: 0, startsOn: null })))
+  rows.push(...impossible.map((n) => ({ plan: n.plan, left: ownLeft(n.plan), moveTo: null, moved: null, impossible: true, next: 0, nextOwn: 0, startsOn: null })))
   return { rows, fits: rows.every((r) => !r.moveTo && !r.impossible), spare: money }
 }

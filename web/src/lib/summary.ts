@@ -1,4 +1,5 @@
-import { DAY, daysBetween, formatDay, fromISO, latest, payments, plural, today } from './dates'
+import { DAY, daysBetween, formatDay, fromISO, latest, payments, plural, today, toISO } from './dates'
+import { isPaid, level, targets } from './targets'
 import type { Currency, Plan } from './types'
 
 export type Pace = 'overdue' | 'waiting' | 'behind' | 'close' | 'ahead' | 'funded' | null
@@ -26,6 +27,27 @@ export const roundUp = (n: number, c: Currency) => Math.ceil(n / ROUND_TO[c]) * 
 /** The day saving begins */
 export const savingStart = (plan: Plan) => plan.saveFrom ?? plan.createdOn
 
+/** What should be saved by a day to reach every date of the plan. Null without a deadline. */
+export function expectedOn(plan: Plan, day: Date, now: Date = today()): number | null {
+  if (!plan.deadline) return null
+  const start = fromISO(savingStart(plan))
+  const points = targets(plan, now).map((t) => ({ at: Math.max(0, daysBetween(start, fromISO(t.due))), total: t.total }))
+  return level(points, daysBetween(start, day))
+}
+
+/** Moves the deadline, and the dates of items that the money isn't saved for yet. */
+export function postpone(plan: Plan, move: (d: Date) => Date, now: Date = today()): Plan {
+  if (!plan.deadline) return plan
+  const { saved } = summarize(plan, now)
+  const open = new Set(targets(plan, now).filter((t) => t.total > saved).map((t) => t.due))
+  const later = (iso: string) => toISO(move(fromISO(iso)))
+  return {
+    ...plan,
+    deadline: later(plan.deadline),
+    items: plan.items.map((i) => (i.due && open.has(i.due) && !isPaid(plan, i, now) ? { ...i, due: later(i.due) } : i)),
+  }
+}
+
 export function summarize(plan: Plan, now: Date = today()): Summary {
   let saved = 0
   let spent = 0
@@ -36,15 +58,8 @@ export function summarize(plan: Plan, now: Date = today()): Summary {
   }
   const left = Math.max(0, plan.budget - saved)
   let daysLeft: number | null = null
-  let expected: number | null = null
-  if (plan.deadline) {
-    const start = fromISO(savingStart(plan))
-    const end = fromISO(plan.deadline)
-    daysLeft = daysBetween(now, end)
-    const total = end.getTime() - start.getTime()
-    const share = total > 0 ? (now.getTime() - start.getTime()) / total : 1
-    expected = plan.budget * Math.min(1, Math.max(0, share))
-  }
+  if (plan.deadline) daysLeft = daysBetween(now, fromISO(plan.deadline))
+  const expected = expectedOn(plan, now, now)
 
   let pace: Pace = null
   let monthly = 0
@@ -55,7 +70,12 @@ export function summarize(plan: Plan, now: Date = today()): Summary {
       else {
         const start = fromISO(savingStart(plan))
         pace = start > now ? 'waiting' : saved < expected * 0.9 ? 'behind' : saved < expected ? 'close' : 'ahead'
-        monthly = Math.min(left, roundUp(left / Math.max(1, payments(latest(now, start), fromISO(plan.deadline!))), plan.currency))
+        // Enough for the date that needs the most a month
+        for (const t of targets(plan, now)) {
+          const need = t.total - saved
+          const each = roundUp(need / Math.max(1, payments(latest(now, start), fromISO(t.due))), plan.currency)
+          monthly = Math.max(monthly, Math.min(need, each))
+        }
       }
     }
   }

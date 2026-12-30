@@ -1,12 +1,14 @@
 package server
 
 import (
+	"cmp"
 	"math"
+	"slices"
 	"time"
 )
 
-// The same rules as web/src/lib/summary.ts, so an agent sees the numbers the app shows.
-// savings_test.go and summary.test.ts check the same cases.
+// The same rules as web/src/lib/summary.ts and targets.ts, so an agent sees the numbers the app shows.
+// savings_test.go checks the same cases as summary.test.ts and targets.test.ts.
 
 // The user's day. Tashkent has no daylight saving time.
 var tashkent = time.FixedZone("Tashkent", 5*60*60)
@@ -44,22 +46,20 @@ func (p StoredPlan) summarize(now string) summary {
 	}
 	s.left = max(0, p.Budget-s.saved)
 	s.percent = min(100, int(math.Floor(float64(s.saved)/float64(p.Budget)*100)))
-	expected := 0.0
 	today, start := day(now), day(p.savingStart())
 	if p.Deadline != nil {
-		end := day(*p.Deadline)
-		n := daysBetween(today, end)
+		n := daysBetween(today, day(*p.Deadline))
 		s.daysLeft = &n
-		share := 1.0
-		if total := daysBetween(start, end); total > 0 {
-			share = float64(daysBetween(start, today)) / float64(total)
-		}
-		expected = float64(p.Budget) * min(1, max(0, share))
 	}
 	if p.Status != "active" {
 		return s
 	}
-	saved := float64(s.saved)
+	targets := p.targets(now)
+	var points []point
+	for _, t := range targets {
+		points = append(points, point{max(0, daysBetween(start, day(t.due))), t.total})
+	}
+	expected, saved := level(points, daysBetween(start, today)), float64(s.saved)
 	switch {
 	case s.left == 0:
 		s.pace = "fully_saved"
@@ -86,10 +86,91 @@ func (p StoredPlan) summarize(now string) summary {
 	if p.Currency == "UZS" {
 		step = 10_000
 	}
-	n := int64(max(1, payments(from, day(*p.Deadline))))
-	// Divides and rounds up to whole steps
-	s.monthly = min(s.left, (s.left+n*step-1)/(n*step)*step)
+	// Enough for the date that needs the most a month
+	for _, t := range targets {
+		need, n := t.total-s.saved, int64(max(1, payments(from, day(t.due))))
+		// Divides and rounds up to whole steps
+		s.monthly = max(s.monthly, min(need, (need+n*step-1)/(n*step)*step))
+	}
 	return s
+}
+
+// target is an amount that must be saved by a day.
+type target struct {
+	due   string
+	total int64
+}
+
+// targets lists what must be saved by each date of the plan, earliest first: for items with their own date, then
+// the whole budget by the deadline. Money already spent on other things can't pay for an item, so it counts on top.
+func (p StoredPlan) targets(now string) []target {
+	if p.Deadline == nil {
+		return nil
+	}
+	spent, total := map[string]int64{}, int64(0)
+	for _, t := range p.Transactions {
+		if t.Kind == "spend" {
+			total += t.Amount
+			if t.ItemID != nil {
+				spent[*t.ItemID] += t.Amount
+			}
+		}
+	}
+	var list []target
+	add := func(due string, amount int64) {
+		if n := len(list); n > 0 && list[n-1].due == due {
+			list = list[:n-1]
+		}
+		list = append(list, target{due, amount})
+	}
+	items := slices.Clone(p.Items)
+	items = slices.DeleteFunc(items, func(i Item) bool {
+		// An item whose day has passed and that has spending is paid for, even if it cost less than planned.
+		return i.Due == nil || *i.Due >= *p.Deadline || *i.Due < now && spent[i.ID] > 0
+	})
+	slices.SortStableFunc(items, func(a, b Item) int { return cmp.Compare(*a.Due, *b.Due) })
+	for _, i := range items {
+		total += max(0, i.Planned-spent[i.ID])
+		add(*i.Due, min(p.Budget, total))
+	}
+	add(*p.Deadline, p.Budget)
+	return list
+}
+
+type point struct {
+	at    int
+	total int64
+}
+
+// level is how much must be saved at x to reach every point in time with payments that never have to grow.
+// It starts from nothing at 0, takes the steepest way first, and is flat after the last point.
+func level(points []point, x int) float64 {
+	if x < 0 {
+		return 0
+	}
+	at, total := 0, int64(0)
+	for {
+		steepest, next := -1.0, point{}
+		for _, p := range points {
+			if p.total <= total {
+				continue
+			}
+			steep := math.Inf(1)
+			if p.at > at {
+				steep = float64(p.total-total) / float64(p.at-at)
+			}
+			if steep >= steepest {
+				steepest, next = steep, p
+			}
+		}
+		if steepest < 0 {
+			return float64(total)
+		}
+		if x < next.at {
+			return float64(total) + float64(next.total-total)*float64(x-at)/float64(next.at-at)
+		}
+		at, total = max(at, next.at), next.total
+	}
 }
 
 // day reads a date that has already been checked.

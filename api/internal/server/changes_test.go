@@ -46,8 +46,10 @@ func TestChangesUndo(t *testing.T) {
 	b, _ := loggedIn(t, "undo@example.com")
 	c := b.agent(true)
 	const path, id = "/api/plans/trip%2F1%20%D1%9E", `"plan_id":"trip/1 ў"`
-	b.put(204, trip())
-	b.put(204, trip()) // nothing changed, so nothing is written down
+	undated := trip() // so its deadline can go
+	undated.Items[0].Due = nil
+	b.put(204, undated)
+	b.put(204, undated) // nothing changed, so nothing is written down
 	if h := b.history(""); len(h.Changes) != 1 || h.Changes[0].Before != nil || h.Changes[0].After == nil || h.Changes[0].Agent != nil || h.More {
 		t.Fatal(text(h))
 	}

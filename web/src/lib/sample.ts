@@ -25,7 +25,7 @@ export function samplePlans(): Plan[] {
       const item = kind === 'spend' ? items.findIndex(([name]) => name === text) : -1
       return { id: `${n}-t${i}`, kind, date: on(day), amount: amount * MINOR[currency], note: text, ...(item >= 0 && { itemId: `${n}-i${item}` }) }
     }),
-    items: items.map(([name, planned], i) => ({ id: `${n}-i${i}`, title: name, planned: planned * MINOR[currency] })),
+    items: items.map(([name, planned], i) => ({ id: `${n}-i${i}`, title: name, planned: planned * MINOR[currency], due: null })),
     links: [],
     photo: null,
     steps: steps.map(([t, done = false], i) => ({ id: `${n}-s${i}`, title: t, done })),

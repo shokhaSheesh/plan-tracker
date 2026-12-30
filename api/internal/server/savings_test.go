@@ -62,6 +62,56 @@ func TestSummarize(t *testing.T) {
 	}
 }
 
+// The same cases as web/src/lib/targets.test.ts.
+func TestItemDates(t *testing.T) {
+	hotel, flight := "hotel", "flight"
+	trip := func(hotelCost int64, transactions ...Tx) StoredPlan {
+		return StoredPlan{Plan: Plan{Currency: "USD", Budget: 180_000, Status: "active", CreatedOn: "2027-01-01", Deadline: optional("2027-07-01"),
+			Items: []Item{{flight, "Flight", 60_000, optional("2027-05-01")}, {hotel, "Hotel", hotelCost, optional("2027-03-01")}, {"food", "Food", 70_000, nil}}},
+			Transactions: transactions}
+	}
+	deposit := func(n int64) Tx { return Tx{Kind: "deposit", Amount: n} }
+	spend := func(n int64, item *string) Tx { return Tx{Kind: "spend", Amount: n, ItemID: item} }
+	for _, c := range []struct {
+		plan StoredPlan
+		now  string
+		want string
+	}{
+		{trip(50_000), "2027-01-01", "[{2027-03-01 50000} {2027-05-01 110000} {2027-07-01 180000}]"},
+		{trip(50_000, spend(20_000, &hotel)), "2027-01-01", "[{2027-03-01 50000} {2027-05-01 110000} {2027-07-01 180000}]"},
+		{trip(50_000, spend(20_000, nil)), "2027-01-01", "[{2027-03-01 70000} {2027-05-01 130000} {2027-07-01 180000}]"},
+		{trip(50_000, spend(60_000, &flight)), "2027-01-01", "[{2027-03-01 110000} {2027-05-01 110000} {2027-07-01 180000}]"},
+		{trip(50_000, deposit(40_000), spend(40_000, &hotel)), "2027-03-02", "[{2027-05-01 100000} {2027-07-01 180000}]"},
+	} {
+		if got := fmt.Sprint(c.plan.targets(c.now)); got != c.want {
+			t.Errorf("got %s, want %s", got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		plan    StoredPlan
+		now     string
+		pace    string
+		monthly int64
+	}{
+		{trip(50_000), "2027-01-01", "on_track", 30_000},
+		{trip(90_000), "2027-01-01", "on_track", 45_000},
+		{trip(90_000, deposit(90_000)), "2027-03-01", "on_track", 30_000},
+		{trip(90_000, deposit(60_000)), "2027-03-01", "behind", 45_000},
+		{trip(90_000, deposit(20_000)), "2027-03-10", "behind", 70_000},
+	} {
+		if s := c.plan.summarize(c.now); s.pace != c.pace || s.monthly != c.monthly {
+			t.Errorf("%s: got %q %d, want %q %d", c.now, s.pace, s.monthly, c.pace, c.monthly)
+		}
+	}
+	points, got := []point{{2, 90}, {4, 100}, {6, 180}}, []float64{}
+	for _, x := range []int{-1, 0, 1, 2, 4, 6, 9} {
+		got = append(got, level(points, x))
+	}
+	if fmt.Sprint(got, level([]point{{0, 5}, {0, 7}}, 0)) != "[0 0 45 90 135 180 180] 7" {
+		t.Error(got)
+	}
+}
+
 func TestToMinor(t *testing.T) {
 	for _, c := range []struct {
 		amount   float64

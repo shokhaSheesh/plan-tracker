@@ -12,6 +12,9 @@ import { CURRENCY_OPTIONS, type Currency } from '../../lib/types'
 import { useStore } from '../../store'
 import { useMoney } from '../../useMoney'
 
+/** Items of the plan that have their own date */
+const hasDates = (r: FundingRow) => r.plan.items.some((i) => i.due)
+
 export function Monthly() {
   const { plans, settings, hidden, saveSettings } = useStore()
   const money = useMoney()
@@ -125,7 +128,7 @@ function Result() {
   const moves = funding.rows.filter((r) => r.moveTo)
   const late = funding.rows.filter((r) => r.moveTo || r.impossible).length
   const move = (rows: FundingRow[]) =>
-    saveMany(rows.map((r) => ({ ...r.plan, deadline: r.moveTo })), rows.length === 1 ? `Deadline moved to ${formatDay(rows[0].moveTo!, true)}` : `${rows.length} deadlines moved`)
+    saveMany(rows.map((r) => r.moved!), rows.length === 1 ? `Deadline moved to ${formatDay(rows[0].moveTo!, true)}` : `${rows.length} deadlines moved`)
 
   return (
     <section className="check">
@@ -148,7 +151,7 @@ function Result() {
             <PriorityMark value={r.plan.priority} />
             <div className="small">
               {r.impossible ? <span className="late">No date works with this amount</span>
-                : r.moveTo ? <><span className="late">{r.plan.deadline! < toISO(today()) ? 'Passed on' : "Can't make"} {formatDay(r.plan.deadline!, true)}</span><br /><button className="link" onClick={() => move([r])}>Move to {formatDay(r.moveTo, true)}</button></>
+                : r.moveTo ? <><span className="late">{r.plan.deadline! < toISO(today()) ? `Passed on ${formatDay(r.plan.deadline!, true)}` : hasDates(r) ? "Can't make all its dates" : `Can't make ${formatDay(r.plan.deadline!, true)}`}</span><br /><button className="link" onClick={() => move([r])}>Move {hasDates(r) && 'it and its items '}to {formatDay(r.moveTo, true)}</button></>
                 : <>On time for {formatDay(r.plan.deadline!, true)}</>}
             </div>
             <div className="next">

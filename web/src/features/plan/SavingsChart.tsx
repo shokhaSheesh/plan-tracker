@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { DAY, formatDay, fromISO, today, toISO } from '../../lib/dates'
-import { savingStart } from '../../lib/summary'
+import { expectedOn, savingStart } from '../../lib/summary'
+import { targets } from '../../lib/targets'
 import type { Plan } from '../../lib/types'
 import { useMoney } from '../../useMoney'
 
@@ -35,6 +36,10 @@ export function SavingsChart({ plan }: { plan: Plan }) {
   const y = (amount: number) => BASE - (amount / max) * (BASE - TOP)
   const line = `M${x(start)} ${BASE}${points.map((p) => `H${x(p.at)}V${y(p.balance)}`).join('')}H${x(now)}`
 
+  // Bends at the items that have their own date
+  const from = savingStart(plan)
+  const needed = [from, ...targets(plan).map((t) => t.due).filter((due) => due > from)]
+    .map((day) => `${x(time(day))},${y(expectedOn(plan, fromISO(day)) ?? 0)}`).join(' ')
   const nowX = x(now)
   const budgetY = y(plan.budget)
   return (
@@ -43,7 +48,7 @@ export function SavingsChart({ plan }: { plan: Plan }) {
       <line x1="0" x2={W} y1={BASE} y2={BASE} className="rule" />
       <text x="0" y={budgetY - 7}>Budget {formatMoney(plan.budget, plan.currency)}</text>
       <path d={`${line}V${BASE}Z`} className="area" />
-      {plan.deadline && <line x1={x(time(savingStart(plan)))} y1={BASE} x2={x(time(plan.deadline))} y2={budgetY} className="needed" />}
+      {plan.deadline && <polyline points={needed} className="needed" />}
       <path d={line} className="saved" />
       <circle cx={nowX} cy={y(balance)} r="5" className="dot" />
       {nowX > 120 && <text x="0" y={H - 8}>{formatDay(toISO(new Date(start)))}</text>}

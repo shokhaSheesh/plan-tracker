@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { today, toISO } from '../lib/dates'
+import { formatDay, today, toISO } from '../lib/dates'
 import { groupDigits, MINOR, parseMoney } from '../lib/money'
 import { CURRENCY_OPTIONS, PRIORITY_OPTIONS, STATUS_OPTIONS, type Currency, type Plan, type PlanFields, type Priority, type Status } from '../lib/types'
 import { planYears } from '../lib/years'
@@ -43,6 +43,8 @@ export function PlanForm({ plan, template, onClose }: { plan?: Plan; template?: 
       return budgetRef.current?.focus()
     }
     if (saveFrom && deadline && saveFrom >= deadline) return setError('Start saving before the deadline.')
+    const dated = source?.items.find((i) => i.due && (!deadline || i.due > deadline))
+    if (dated) return setError(`${dated.title} in the budget is due on ${formatDay(dated.due!, true)}. ${deadline ? 'Choose a deadline on or after that day' : 'Keep a deadline'}, or change the item first.`)
     const fields: PlanFields = {
       title: title.trim(), budget: amount, currency, deadline: deadline || null, saveFrom: saveFrom || null,
       category: category.trim() || 'Other', priority, status, note: note.trim(),

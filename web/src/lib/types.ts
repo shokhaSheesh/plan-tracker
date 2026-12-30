@@ -20,6 +20,8 @@ export interface Item {
   id: string
   title: string
   planned: number
+  /** YYYY-MM-DD when it must be paid, if that is before the plan's deadline */
+  due: string | null
 }
 
 export interface PlanLink {

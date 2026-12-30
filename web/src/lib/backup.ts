@@ -25,7 +25,8 @@ const isPlan = (p: Obj) =>
   && (p.photo === null || (typeof p.photo === 'string' && p.photo.startsWith('data:image/')))
   && listOf(p.transactions, (t) => isId(t.id) && typeof t.kind === 'string' && Object.hasOwn(TX, t.kind) && isDate(t.date) && isAmount(t.amount) && isText(t.note) && (t.itemId === undefined || isId(t.itemId)))
   && listOf(p.steps, (s) => isId(s.id) && isText(s.title) && typeof s.done === 'boolean')
-  && listOf(p.items, (i) => isId(i.id) && isText(i.title) && isAmount(i.planned))
+  && listOf(p.items, (i) => isId(i.id) && isText(i.title) && isAmount(i.planned)
+    && (i.due === undefined || i.due === null || (isDate(i.due) && typeof p.deadline === 'string' && (i.due as string) <= p.deadline)))
   && listOf(p.links, (l) => isId(l.id) && typeof l.url === 'string' && safeUrl(l.url) === l.url)
 
 /** Reads a backup file. Null when it isn't one, or when any part of it is damaged. */
@@ -33,8 +34,8 @@ export function readBackup(text: string): Backup | null {
   let data: unknown
   try { data = JSON.parse(text) } catch { return null }
   if (!isObj(data) || data.app !== 'plan-tracker' || data.version !== 1 || !listOf(data.plans, isPlan)) return null
-  // Backups from before this field existed don't have it.
-  const plans = (data.plans as Plan[]).map((p) => ({ ...p, saveFrom: p.saveFrom ?? null }))
+  // Backups from before these fields existed don't have them.
+  const plans = (data.plans as Plan[]).map((p) => ({ ...p, saveFrom: p.saveFrom ?? null, items: p.items.map((i) => ({ ...i, due: i.due ?? null })) }))
   if (!unique(plans)) return null
   return { plans, settings: readSettings(data.settings) }
 }

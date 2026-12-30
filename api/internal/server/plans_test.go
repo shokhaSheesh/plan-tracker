@@ -62,12 +62,12 @@ func (b browser) put(status int, p Plan) {
 }
 
 func trip() Plan {
-	deadline, saveFrom := "2027-04-20", "2027-02-01"
+	deadline, saveFrom, hotel := "2027-04-20", "2027-02-01", "2027-03-15"
 	return Plan{
 		ID: "trip/1 ў", Title: "Istanbul <b>'\"", Category: "Travel", Note: "line\nline 😀", Currency: "USD", Budget: maxAmount,
 		Priority: 2, Status: "active", CreatedOn: "2026-12-31", Deadline: &deadline, SaveFrom: &saveFrom,
 		Steps: []Step{{"s2", "Visa", true}, {"s1", "Flights", false}},
-		Items: []Item{{"hotel", "Hotel", 50000}, {"food", "Food", 30000}},
+		Items: []Item{{"hotel", "Hotel", 50000, &hotel}, {"food", "Food", 30000, nil}},
 		Links: []Link{{"l1", "https://example.com/?a=1&b=%zz"}},
 	}
 }
@@ -115,7 +115,7 @@ func TestSaveFrom(t *testing.T) {
 	good := "2027-04-19"
 	p.SaveFrom = &good
 	b.put(204, p)
-	p.Deadline = nil // fine without a deadline
+	p.Deadline, p.Items[0].Due = nil, nil // fine without a deadline
 	b.put(204, p)
 	same(t, b.list(), []Plan{p})
 }
@@ -146,7 +146,7 @@ func TestSavingAPlanKeepsMoney(t *testing.T) {
 	b.put(204, p)
 	exec(t, `insert into transactions (user_id, plan_id, id, position, kind, date, amount, item_id) values
 		($1, $2, 'a', 0, 'spend', '2026-12-31', 100, 'hotel'), ($1, $2, 'b', 1, 'spend', '2026-12-31', 200, 'food')`, id, p.ID)
-	p.Title, p.Items = "Renamed", []Item{{"hotel", "Better hotel", 60000}}
+	p.Title, p.Items = "Renamed", []Item{{"hotel", "Better hotel", 60000, nil}}
 	b.put(204, p)
 	if count(t, `select count(*) from transactions where user_id = $1 and (id, coalesce(item_id, '')) in (('a', 'hotel'), ('b', ''))`, id) != 2 {
 		t.Fatal("saving a plan changed its money")
@@ -193,6 +193,9 @@ func TestBadPlansRefused(t *testing.T) {
 		"same step":      func(p *Plan) { p.Steps = append(p.Steps, p.Steps[0]) },
 		"step id":        func(p *Plan) { p.Steps[0].ID = "" },
 		"negative item":  func(p *Plan) { p.Items[0].Planned = -1 },
+		"item date":      func(p *Plan) { p.Items[0].Due = &bad },
+		"item too late":  func(p *Plan) { late := "2027-04-21"; p.Items[0].Due = &late },
+		"item, no end":   func(p *Plan) { p.Deadline = nil },
 		"script link":    func(p *Plan) { p.Links[0].URL = "javascript:alert(1)" },
 		"too many steps": func(p *Plan) { p.Steps = make([]Step, maxRows+1) },
 	} {
