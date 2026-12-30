@@ -19,13 +19,15 @@ func TestCheckFunding(t *testing.T) {
 		StartsOn   *string   `json:"startsOn"`
 	}
 	type answer struct {
-		Fits  bool  `json:"fits"`
-		Spare int64 `json:"spare"`
-		Rows  []row `json:"rows"`
+		Fits   bool   `json:"fits"`
+		Spare  int64  `json:"spare"`
+		NextOn string `json:"nextOn"`
+		Rows   []row  `json:"rows"`
 	}
 	var cases []struct {
 		Now      string       `json:"now"`
 		Som      float64      `json:"som"`
+		Payday   int          `json:"payday"`
 		Capacity Capacity     `json:"capacity"`
 		Plans    []StoredPlan `json:"plans"`
 		Want     answer       `json:"want"`
@@ -43,8 +45,8 @@ func TestCheckFunding(t *testing.T) {
 	}
 	moved, impossible := 0, 0
 	for n, c := range cases {
-		f, ok := checkFunding(c.Plans, c.Capacity, &Rate{Som: c.Som}, c.Now)
-		got := answer{f.fits, f.spare, []row{}}
+		f, ok := checkFunding(c.Plans, c.Capacity, &Rate{Som: c.Som}, c.Now, c.Payday)
+		got := answer{f.fits, f.spare, f.nextOn, []row{}}
 		for _, r := range f.rows {
 			out := row{r.plan.ID, nil, []*string{}, r.impossible, r.next, r.nextOwn, optional(r.startsOn)}
 			shown := r.plan
@@ -66,7 +68,7 @@ func TestCheckFunding(t *testing.T) {
 		// needed is enough, and a step less isn't.
 		if f.needed > 0 {
 			with := func(amount int64) bool {
-				f, _ := checkFunding(c.Plans, Capacity{amount, c.Capacity.Currency}, &Rate{Som: c.Som}, c.Now)
+				f, _ := checkFunding(c.Plans, Capacity{amount, c.Capacity.Currency}, &Rate{Som: c.Som}, c.Now, c.Payday)
 				return f.fits
 			}
 			if !with(f.needed) || with(f.needed-roundTo(c.Capacity.Currency)) {

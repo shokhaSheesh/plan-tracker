@@ -41,6 +41,8 @@ export interface Settings {
   /** What you can save each month, for all plans together */
   capacity: { amount: number; currency: Currency } | null
   rate: Rate | null
+  /** Day of the month your income comes on, 1 to 31, or null. In a shorter month, 31 is its last day */
+  payday: number | null
 }
 
 export interface Step {

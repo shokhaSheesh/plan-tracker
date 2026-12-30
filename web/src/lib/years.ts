@@ -37,7 +37,7 @@ export interface YearPart { year: number; target: number; saved: number; percent
  * during the year. Later years share what is left once this year's target is met, or beaten.
  * Null for a plan inside one year, and for a year without a payment.
  */
-export function yearPart(plan: Plan, year: YearFilter, now: Date = today()): YearPart | null {
+export function yearPart(plan: Plan, year: YearFilter, now: Date = today(), payday: number | null = null): YearPart | null {
   if (year === 'all' || !plan.deadline || plan.status === 'cancelled') return null
   const years = planYears(plan, now)
   if (years.length < 2 || !years.includes(year)) return null
@@ -52,9 +52,9 @@ export function yearPart(plan: Plan, year: YearFilter, now: Date = today()): Yea
   /** Shares what is not saved yet over the payments from one day on, and returns the part of year y */
   const share = (already: number, from: Date, y: number): number | null => {
     const amount = Math.max(0, plan.budget - already)
-    const all = payments(from, deadline)
-    const points = goals.map((t) => ({ at: Math.max(1, payments(from, fromISO(t.due))), total: t.total - already }))
-    const until = (day: Date) => Math.min(all, payments(from, day))
+    const all = payments(from, deadline, payday)
+    const points = goals.map((t) => ({ at: Math.max(1, payments(from, fromISO(t.due), payday)), total: t.total - already }))
+    const until = (day: Date) => Math.min(all, payments(from, day, payday))
     if (until(jan(y + 1)) === until(jan(y))) return null
     const sum = (n: number) => (n === all ? amount : Math.min(amount, roundUp(level(points, n), plan.currency)))
     return sum(until(jan(y + 1))) - sum(until(jan(y)))

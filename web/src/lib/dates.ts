@@ -29,11 +29,25 @@ export function addMonths(d: Date, months: number): Date {
   return new Date(last.getFullYear(), last.getMonth(), Math.min(d.getDate(), last.getDate()))
 }
 
-/** How many monthly payments fit from one day to another: one on the first day, then on the same day of each month. */
-export function payments(from: Date, to: Date): number {
-  if (to <= from) return 0
-  const n = (to.getFullYear() - from.getFullYear()) * 12 + to.getMonth() - from.getMonth()
-  return addMonths(from, n) >= to ? n : n + 1
+/** The income day in the month of d. In a shorter month it is the last day. */
+const paydayIn = (d: Date, payday: number) => new Date(d.getFullYear(), d.getMonth(), Math.min(payday, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()))
+
+/** The first day from this one on that a payment can be made: the next income day, or the day itself without one. */
+export function payDate(from: Date, payday: number | null): Date {
+  if (payday === null) return from
+  const day = paydayIn(from, payday)
+  return day >= from ? day : paydayIn(new Date(from.getFullYear(), from.getMonth() + 1, 1), payday)
+}
+
+/**
+ * How many monthly payments fit from one day to another: one on each income day. Without an income day,
+ * one on the first day, then on the same day of each month.
+ */
+export function payments(from: Date, to: Date, payday: number | null = null): number {
+  const first = payDate(from, payday)
+  if (to <= first) return 0
+  const n = (to.getFullYear() - first.getFullYear()) * 12 + to.getMonth() - first.getMonth()
+  return (payday === null ? addMonths(first, n) : paydayIn(to, payday)) >= to ? n : n + 1
 }
 export const latest = (a: Date, b: Date) => (a > b ? a : b)
 

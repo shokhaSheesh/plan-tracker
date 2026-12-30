@@ -59,7 +59,7 @@ export function Review() {
               <h2>Still going</h2>
               <ul className="list">
                 {going.map((p) => {
-                  const part = yearPart(p, year)
+                  const part = yearPart(p, year, today(), settings.payday)
                   return (
                     <li key={p.id} className="entry">
                       <div><Link to={`/plans/${p.id}`}><strong>{p.title}</strong></Link>

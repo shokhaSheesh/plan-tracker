@@ -1,4 +1,4 @@
-import { DAY, daysBetween, formatDay, fromISO, latest, payments, plural, today, toISO } from './dates'
+import { addDays, DAY, daysBetween, formatDay, fromISO, latest, payDate, payments, plural, today, toISO } from './dates'
 import { isPaid, level, targets } from './targets'
 import type { Currency, Plan } from './types'
 
@@ -48,7 +48,30 @@ export function postpone(plan: Plan, move: (d: Date) => Date, now: Date = today(
   }
 }
 
-export function summarize(plan: Plan, now: Date = today()): Summary {
+/** Notes of money moved between plans, which the API writes */
+const isMove = (note: string) => note.startsWith('Moved to ') || note.startsWith('Moved from ')
+
+/** Added to the plan on a day, less what was taken out. Moved money isn't income, so it doesn't count. */
+export function addedOn(plan: Plan, day: Date): number {
+  const iso = toISO(day)
+  return plan.transactions.reduce((n, t) => (t.date !== iso || t.kind === 'spend' || isMove(t.note) ? n : t.kind === 'deposit' ? n + t.amount : n - t.amount), 0)
+}
+
+/** The day that coming payments are counted from. On an income day, a plan that already got money waits for the next one. */
+export function paysFrom(plan: Plan, now: Date, payday: number | null): Date {
+  const paid = payday !== null && toISO(payDate(now, payday)) === toISO(now) && addedOn(plan, now) > 0
+  return latest(paid ? addDays(now, 1) : now, fromISO(savingStart(plan)))
+}
+
+/** When the next payment is due. Null without an income day, and when no income comes before the deadline. */
+export function nextPayment(plan: Plan, payday: number | null, now: Date = today()): Date | null {
+  if (payday === null || !plan.deadline) return null
+  const day = payDate(paysFrom(plan, now, payday), payday)
+  return day < fromISO(plan.deadline) ? day : null
+}
+
+/** With an income day, the monthly amount counts the payments on those days. */
+export function summarize(plan: Plan, now: Date = today(), payday: number | null = null): Summary {
   let saved = 0
   let spent = 0
   for (const t of plan.transactions) {
@@ -73,7 +96,7 @@ export function summarize(plan: Plan, now: Date = today()): Summary {
         // Enough for the date that needs the most a month
         for (const t of targets(plan, now)) {
           const need = t.total - saved
-          const each = roundUp(need / Math.max(1, payments(latest(now, start), fromISO(t.due))), plan.currency)
+          const each = roundUp(need / Math.max(1, payments(paysFrom(plan, now, payday), fromISO(t.due), payday)), plan.currency)
           monthly = Math.max(monthly, Math.min(need, each))
         }
       }

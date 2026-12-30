@@ -10,6 +10,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// Notes of moved money start with these. The app looks for them too, in summary.ts.
+const movedTo, movedFrom = "Moved to ", "Moved from "
+
 // Move takes money that is saved in one plan and saves it in another of the same currency.
 type Move struct {
 	From   string `json:"from"`
@@ -64,8 +67,8 @@ func (s *Server) move(ctx context.Context, userID string, by *agent, m Move, all
 			return text
 		}
 		entries := [2]Tx{
-			{ID: rand.Text(), Kind: "withdraw", Date: today(), Amount: m.Amount, Note: note("Moved to " + to.Title)},
-			{ID: rand.Text(), Kind: "deposit", Date: today(), Amount: m.Amount, Note: note("Moved from " + from.Title)},
+			{ID: rand.Text(), Kind: "withdraw", Date: today(), Amount: m.Amount, Note: note(movedTo + to.Title)},
+			{ID: rand.Text(), Kind: "deposit", Date: today(), Amount: m.Amount, Note: note(movedFrom + from.Title)},
 		}
 		var ids [2]int64
 		var after [2]*StoredPlan
@@ -145,12 +148,17 @@ func (t tools) move(ctx context.Context, in moveIn) (movedOut, error) {
 	if err := m.check(); err != nil {
 		return movedOut{}, toolError(err.Error())
 	}
+	// Read first: once the change is saved, nothing may fail, or the agent would try it again.
+	settings, err := loadSettings(ctx, t.s.pool, t.userID)
+	if err != nil {
+		return movedOut{}, err
+	}
 	out, err := t.s.move(ctx, t.userID, &t.agent, m, func(from, to *StoredPlan) error {
 		if in.Currency != from.Currency {
 			return wrong("these plans are in %s, so give the amount in %s", from.Currency, from.Currency)
 		}
 		// An agent may retry after a lost answer. That must not move the money twice.
-		if !in.Duplicate && from.hasMove("withdraw", "Moved to "+to.Title, amount) && to.hasMove("deposit", "Moved from "+from.Title, amount) {
+		if !in.Duplicate && from.hasMove("withdraw", movedTo+to.Title, amount) && to.hasMove("deposit", movedFrom+from.Title, amount) {
 			return wrong("nothing was moved: the same amount already moved between these plans today. If the user wants to move it again, send allow_duplicate")
 		}
 		return nil
@@ -164,7 +172,7 @@ func (t tools) move(ctx context.Context, in moveIn) (movedOut, error) {
 	if err != nil {
 		return movedOut{}, err
 	}
-	return movedOut{out.ChangeID, brief(out.From, today()), brief(out.To, today())}, nil
+	return movedOut{out.ChangeID, brief(out.From, today(), settings.incomeDay()), brief(out.To, today(), settings.incomeDay())}, nil
 }
 
 func (p StoredPlan) hasMove(kind, note string, amount int64) bool {

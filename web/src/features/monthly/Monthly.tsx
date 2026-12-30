@@ -6,11 +6,14 @@ import { Close } from '../../components/icons'
 import { Select } from '../../components/Select'
 import { checkFunding, type FundingRow } from '../../lib/afford'
 import { formatDay, plural, today, toISO } from '../../lib/dates'
+import { addedOn } from '../../lib/summary'
 import { groupDigits, MINOR, parseMoney } from '../../lib/money'
 import { fetchRate } from '../../lib/rate'
 import { CURRENCY_OPTIONS, type Currency } from '../../lib/types'
 import { useStore } from '../../store'
 import { useMoney } from '../../useMoney'
+
+const PAYDAYS = [{ value: 0, label: 'Not set' }, ...Array.from({ length: 31 }, (_, i) => ({ value: i + 1, label: i < 28 ? `Day ${i + 1}` : `Day ${i + 1}, or the last day` }))]
 
 /** Items of the plan that have their own date */
 const hasDates = (r: FundingRow) => r.plan.items.some((i) => i.due)
@@ -18,7 +21,7 @@ const hasDates = (r: FundingRow) => r.plan.items.some((i) => i.due)
 export function Monthly() {
   const { plans, settings, hidden, saveSettings } = useStore()
   const money = useMoney()
-  const { capacity, rate } = settings
+  const { capacity, rate, payday } = settings
   // What is being typed. Null means the field shows the amount that was checked.
   const [draft, setDraft] = useState<{ text: string; currency: Currency } | null>(null)
   const [error, setError] = useState('')
@@ -64,6 +67,12 @@ export function Monthly() {
           <p className="error" role="alert">{error}</p>
         </form>
       )}
+      <div className="capacity">
+        <Field label="Income day (optional)">
+          {(id) => <Select id={id} value={payday ?? 0} options={PAYDAYS} onChange={(day) => saveSettings({ payday: day || null })} />}
+        </Field>
+        <p className="mute small income">{payday ? 'Payments are counted from this day of each month.' : 'Set the day your income comes, and payments follow it.'}</p>
+      </div>
       {(needsRate || rate?.manual) && <RateLine />}
       {capacity && !draft && (needsRate && !rate
         ? <p className="lead">Some plans are in the other currency. Set the dollar rate above to check them together.</p>
@@ -120,11 +129,12 @@ function RateLine() {
 function Result() {
   const { plans, settings, saveMany } = useStore()
   const money = useMoney()
-  const { capacity, rate } = settings
-  const funding = capacity && checkFunding(plans, capacity, rate?.som ?? null)
+  const { capacity, rate, payday } = settings
+  const funding = capacity && checkFunding(plans, capacity, rate?.som ?? null, today(), payday)
   if (!capacity || !funding) return null
   if (!funding.rows.length) return <p className="lead">No active plan still needs money by a deadline.</p>
 
+  const payOn = !payday ? null : funding.nextOn === toISO(today()) ? 'today' : `on ${formatDay(funding.nextOn)}`
   const moves = funding.rows.filter((r) => r.moveTo)
   const late = funding.rows.filter((r) => r.moveTo || r.impossible).length
   const move = (rows: FundingRow[]) =>
@@ -136,7 +146,7 @@ function Result() {
         <div>
           <strong>{funding.fits ? 'Everything fits' : `${plural(late, 'plan')} can't be paid for on time`}</strong>
           <p>{funding.fits
-            ? funding.spare > 0 ? `You have ${money(funding.spare, capacity.currency)} to spare next month.` : 'All of next month’s money is needed.'
+            ? funding.spare > 0 ? `You have ${money(funding.spare, capacity.currency)} to spare ${payOn ?? 'next month'}.` : payOn ? `All of the money you get ${payOn} is needed.` : 'All of next month’s money is needed.'
             : moves.length ? 'Less important plans move first, only as far as they need to.' : 'Save more a month, or lower the budget.'}</p>
         </div>
         {moves.length > 1 && <button className="btn primary" onClick={() => move(moves)}>{moves.length === 2 ? 'Move both deadlines' : `Move all ${moves.length} deadlines`}</button>}
@@ -155,8 +165,8 @@ function Result() {
                 : <>On time for {formatDay(r.plan.deadline!, true)}</>}
             </div>
             <div className="next">
-              <span className="mute small">Next month</span>
-              {r.next ? <b>{money(r.next, capacity.currency)}</b> : <span className="mute">{r.startsOn ? `Starts ${formatDay(r.startsOn)}` : 'Nothing yet'}</span>}
+              <span className="mute small">{payOn ? `Save ${payOn}` : 'Next month'}</span>
+              {r.next ? <b>{money(r.next, capacity.currency)}</b> : <span className="mute">{r.startsOn ? `Starts ${formatDay(r.startsOn)}` : payOn === 'today' && addedOn(r.plan, today()) > 0 ? 'Already saved' : 'Nothing yet'}</span>}
               {r.next > 0 && r.plan.currency !== capacity.currency && <span className="mute small">about {money(r.nextOwn, r.plan.currency)}</span>}
             </div>
           </li>

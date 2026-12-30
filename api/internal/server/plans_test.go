@@ -322,15 +322,17 @@ func TestSettings(t *testing.T) {
 			t.Fatalf("got %s want %s", raw, json)
 		}
 	}
-	const none = `{"capacity":null,"rate":null}`
+	const none = `{"capacity":null,"rate":null,"payday":null}`
 	want(b, none)
 	b.want(204, "PATCH", "/api/settings", `{"rate":{"som":12301.66,"date":"2026-12-30","manual":false}}`)
 	b.want(204, "PATCH", "/api/settings", `{"capacity":{"amount":50000,"currency":"USD"}}`)
-	want(b, `{"capacity":{"amount":50000,"currency":"USD"},"rate":{"som":12301.66,"date":"2026-12-30","manual":false}}`)
+	want(b, `{"capacity":{"amount":50000,"currency":"USD"},"rate":{"som":12301.66,"date":"2026-12-30","manual":false},"payday":null}`)
 	b.want(204, "PATCH", "/api/settings", `{"capacity":null}`)
-	want(b, `{"capacity":null,"rate":{"som":12301.66,"date":"2026-12-30","manual":false}}`)
+	want(b, `{"capacity":null,"rate":{"som":12301.66,"date":"2026-12-30","manual":false},"payday":null}`)
+	b.want(204, "PATCH", "/api/settings", `{"payday":31}`)
+	want(b, `{"capacity":null,"rate":{"som":12301.66,"date":"2026-12-30","manual":false},"payday":31}`)
 	want(other, none)
-	for _, bad := range []string{`{"capacity":{"amount":0,"currency":"USD"}}`, `{"capacity":{"amount":1,"currency":"EUR"}}`, `{"rate":{"som":0,"date":"2026-12-30"}}`, `{"rate":"x"}`, `{"x":1}`} {
+	for _, bad := range []string{`{"capacity":{"amount":0,"currency":"USD"}}`, `{"capacity":{"amount":1,"currency":"EUR"}}`, `{"rate":{"som":0,"date":"2026-12-30"}}`, `{"rate":"x"}`, `{"payday":0}`, `{"payday":32}`, `{"payday":1.5}`, `{"x":1}`} {
 		b.want(400, "PATCH", "/api/settings", bad)
 	}
 }

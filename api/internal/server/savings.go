@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"math"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -32,7 +33,10 @@ func (p StoredPlan) savingStart() string {
 	return p.CreatedOn
 }
 
-func (p StoredPlan) summarize(now string) summary {
+func (p StoredPlan) summarize(now string) summary { return p.summarizeWith(now, 0) }
+
+// summarizeWith counts the payments of the monthly amount on the user's income days. 0 is no income day.
+func (p StoredPlan) summarizeWith(now string, payday int) summary {
 	var s summary
 	for _, t := range p.Transactions {
 		switch t.Kind {
@@ -78,14 +82,11 @@ func (p StoredPlan) summarize(now string) summary {
 	default:
 		s.pace = "on_track"
 	}
-	from := today
-	if start.After(from) {
-		from = start
-	}
+	from := p.paysFrom(now, payday)
 	step := roundTo(p.Currency)
 	// Enough for the date that needs the most a month
 	for _, t := range targets {
-		need, n := t.total-s.saved, int64(max(1, payments(from, day(t.due))))
+		need, n := t.total-s.saved, int64(max(1, payments(from, day(t.due), payday)))
 		// Divides and rounds up to whole steps
 		s.monthly = max(s.monthly, min(need, (need+n*step-1)/(n*step)*step))
 	}
@@ -219,17 +220,79 @@ func day(iso string) time.Time {
 
 func daysBetween(from, to time.Time) int { return int(to.Sub(from).Hours() / 24) }
 
-// payments counts the monthly payments that fit from one day to another: one on the first day,
-// then on the same day of each month.
-func payments(from, to time.Time) int {
-	if !to.After(from) {
+// paydayIn is the income day in the month of d. In a shorter month it is the last day.
+func paydayIn(d time.Time, payday int) time.Time {
+	last := time.Date(d.Year(), d.Month()+1, 0, 0, 0, 0, 0, time.UTC)
+	return last.AddDate(0, 0, min(payday, last.Day())-last.Day())
+}
+
+// payDate is the first day from this one on that a payment can be made: the next income day, or the day itself
+// without one.
+func payDate(from time.Time, payday int) time.Time {
+	if payday == 0 {
+		return from
+	}
+	if d := paydayIn(from, payday); !d.Before(from) {
+		return d
+	}
+	return paydayIn(time.Date(from.Year(), from.Month()+1, 1, 0, 0, 0, 0, time.UTC), payday)
+}
+
+// payments counts the monthly payments that fit from one day to another: one on each income day. Without an income
+// day, one on the first day, then on the same day of each month.
+func payments(from, to time.Time, payday int) int {
+	first := payDate(from, payday)
+	if !to.After(first) {
 		return 0
 	}
-	n := (to.Year()-from.Year())*12 + int(to.Month()) - int(from.Month())
-	if !addMonths(from, n).Before(to) {
+	n := (to.Year()-first.Year())*12 + int(to.Month()) - int(first.Month())
+	last := addMonths(first, n)
+	if payday > 0 {
+		last = paydayIn(to, payday)
+	}
+	if !last.Before(to) {
 		return n
 	}
 	return n + 1
+}
+
+// addedOn is what was added to the plan on a day, less what was taken out. Money moved between plans is left out: it
+// isn't income, so it doesn't stand for the payment of that day.
+func (p StoredPlan) addedOn(day string) (sum int64) {
+	for _, t := range p.Transactions {
+		if t.Date != day || strings.HasPrefix(t.Note, movedFrom) || strings.HasPrefix(t.Note, movedTo) {
+			continue
+		}
+		switch t.Kind {
+		case "deposit":
+			sum += t.Amount
+		case "withdraw":
+			sum -= t.Amount
+		}
+	}
+	return sum
+}
+
+// paysFrom is the day that coming payments are counted from. On an income day, a plan that already got money waits
+// for the next one.
+func (p StoredPlan) paysFrom(now string, payday int) time.Time {
+	from := day(now)
+	if payday > 0 && payDate(from, payday).Equal(from) && p.addedOn(now) > 0 {
+		from = from.AddDate(0, 0, 1)
+	}
+	return latest(from, day(p.savingStart()))
+}
+
+// nextPayment is when the next payment is due, or empty without an income day, and when no income comes before the
+// deadline.
+func (p StoredPlan) nextPayment(now string, payday int) string {
+	if payday == 0 || p.Deadline == nil {
+		return ""
+	}
+	if d := payDate(p.paysFrom(now, payday), payday).Format(time.DateOnly); d < *p.Deadline {
+		return d
+	}
+	return ""
 }
 
 // addMonths gives the same day n months away, or the last day of a shorter month.

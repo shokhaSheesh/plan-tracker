@@ -55,7 +55,7 @@ func TestSummarize(t *testing.T) {
 	if s := p.summarize(now); s.saved != 5_000_000 || s.spent != 2_000_000 || s.available() != 3_000_000 || s.percent != 50 {
 		t.Error(s)
 	}
-	count := func(a, b string) int { return payments(day(a), day(b)) }
+	count := func(a, b string) int { return payments(day(a), day(b), 0) }
 	if got := fmt.Sprint(count("2027-02-01", "2027-03-31"), count("2027-01-01", "2027-04-01"), count("2026-12-31", "2027-03-31"),
 		count("2027-01-15", "2027-02-16"), count("2027-01-01", "2027-01-02"), count("2027-01-02", "2027-01-02")); got != "2 3 3 2 1 0" {
 		t.Error(got)

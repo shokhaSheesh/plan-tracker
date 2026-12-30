@@ -46,7 +46,7 @@ func (s *Server) putBackup(w http.ResponseWriter, r *http.Request, userID string
 		if _, err := addChange(ctx, tx, userID, nil, nil, nil, nil); err != nil {
 			return err
 		}
-		return saveSettings(ctx, tx, userID, in.Settings, true, true)
+		return saveSettings(ctx, tx, userID, in.Settings, true, true, true)
 	})
 	if errors.Is(err, errNoPhoto) {
 		fail(w, http.StatusBadRequest, err.Error())

@@ -191,7 +191,7 @@ func TestAgentPrivate(t *testing.T) {
 func TestAgentPlans(t *testing.T) {
 	b, _ := loggedIn(t, "agent-plans@example.com")
 	c := b.agent(true)
-	if names := c.toolNames(); strings.Contains(names, "delete") || len(strings.Fields(names)) != 13 {
+	if names := c.toolNames(); strings.Contains(names, "delete") || len(strings.Fields(names)) != 14 {
 		t.Fatal(names)
 	}
 	next := time.Now().AddDate(1, 0, 0).Format(time.DateOnly)
@@ -353,6 +353,59 @@ func TestAgentAffords(t *testing.T) {
 		t.Fatalf("%+v", set)
 	}
 	if out := check(`{}`); !out.Fits || out.Monthly.Currency != "UZS" {
+		t.Fatalf("%+v", out)
+	}
+}
+
+func TestAgentIncomeDay(t *testing.T) {
+	b, _ := loggedIn(t, "agent-income@example.com")
+	c := b.agent(true)
+	now := day(today())
+	set := func(day int) (out incomeDayOut) {
+		t.Helper()
+		c.ok("set_income_day", fmt.Sprintf(`{"day":%d}`, day), &out)
+		return out
+	}
+	var p fullPlan
+	c.ok("create_plan", fmt.Sprintf(`{"title":"Bodrum","budget":600,"currency":"USD","deadline":%q}`, addMonths(now, 6).Format(time.DateOnly)), &p)
+	if p.NextPayment != "" {
+		t.Fatalf("%+v", p)
+	}
+	id := fmt.Sprintf(`"plan_id":%q`, p.ID)
+	if out := set(now.Day()); out.Before != 0 || !out.Income.Today || out.Income.Next != today() {
+		t.Fatalf("%+v", out)
+	}
+	c.ok("get_plan", `{`+id+`}`, &p)
+	if p.NextPayment != today() {
+		t.Fatalf("%+v", p)
+	}
+	// Moved money isn't income, so today's payment is still due.
+	var other fullPlan
+	c.ok("create_plan", `{"title":"Old trip","budget":60,"currency":"USD"}`, &other)
+	c.ok("add_money", fmt.Sprintf(`{"plan_id":%q,"kind":"deposit","amount":60,"currency":"USD"}`, other.ID), nil)
+	c.ok("move_money", fmt.Sprintf(`{"from_plan_id":%q,"to_plan_id":%q,"amount":60,"currency":"USD"}`, other.ID, p.ID), nil)
+	if c.ok("get_plan", `{`+id+`}`, &p); p.NextPayment != today() || p.Saved != 60 {
+		t.Fatalf("%+v", p)
+	}
+	each := p.Monthly
+	// Once today's payment is in, the next one is next month's, for the same amount.
+	p = fullPlan{}
+	c.ok("add_money", fmt.Sprintf(`{%s,"kind":"deposit","amount":%v,"currency":"USD"}`, id, each), &p)
+	if next := payDate(now.AddDate(0, 0, 1), now.Day()).Format(time.DateOnly); p.NextPayment != next || p.Monthly != each {
+		t.Fatalf("%+v", p)
+	}
+	c.ok("set_monthly_amount", fmt.Sprintf(`{"amount":%v,"currency":"USD"}`, each), nil)
+	var afford affordOut
+	if c.ok("check_affordability", `{}`, &afford); !afford.Fits || afford.NextOn != p.NextPayment || afford.Needed != each {
+		t.Fatalf("%+v", afford)
+	}
+	c.refused("set_income_day", `{"day":32}`, "from 1 to 31")
+	c.refused("set_income_day", `{"day":-1}`, "from 1 to 31")
+	var list listOut
+	if c.ok("list_plans", `{}`, &list); list.Income == nil || list.Income.Day != now.Day() || list.CanSave == nil {
+		t.Fatalf("%+v", list.Income)
+	}
+	if out := set(0); out.Income != nil || out.Before != now.Day() {
 		t.Fatalf("%+v", out)
 	}
 }

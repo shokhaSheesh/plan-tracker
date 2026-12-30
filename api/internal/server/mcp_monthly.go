@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"slices"
+	"time"
 )
 
 type amountOut struct {
@@ -47,10 +48,51 @@ func (t tools) setMonthly(ctx context.Context, in monthlyIn) (monthlyOut, error)
 	if err != nil {
 		return monthlyOut{}, err
 	}
-	if err := saveSettings(ctx, t.s.pool, t.userID, Settings{Capacity: next}, true, false); err != nil {
+	if err := saveSettings(ctx, t.s.pool, t.userID, Settings{Capacity: next}, true, false, false); err != nil {
 		return monthlyOut{}, err
 	}
 	return monthlyOut{showCapacity(next), showCapacity(old.Capacity)}, nil
+}
+
+type incomeOut struct {
+	Day   int    `json:"day" jsonschema:"day of the month. In a shorter month, 31 is its last day"`
+	Next  string `json:"next" jsonschema:"the coming income day, which can be today"`
+	Today bool   `json:"is_today"`
+}
+
+func showIncome(s Settings, now string) *incomeOut {
+	if s.Payday == nil {
+		return nil
+	}
+	next := payDate(day(now), *s.Payday).Format(time.DateOnly)
+	return &incomeOut{*s.Payday, next, next == now}
+}
+
+type incomeDayIn struct {
+	Day int `json:"day" jsonschema:"1 to 31, or 0 to remove it"`
+}
+
+type incomeDayOut struct {
+	Income *incomeOut `json:"income_day"`
+	Before int        `json:"before" jsonschema:"the day it was, or 0 if it wasn't set"`
+}
+
+func (t tools) setIncomeDay(ctx context.Context, in incomeDayIn) (incomeDayOut, error) {
+	var next Settings
+	if in.Day != 0 {
+		next.Payday = &in.Day
+	}
+	if err := next.check(); err != nil {
+		return incomeDayOut{}, toolError(err.Error())
+	}
+	old, err := loadSettings(ctx, t.s.pool, t.userID)
+	if err != nil {
+		return incomeDayOut{}, err
+	}
+	if err := saveSettings(ctx, t.s.pool, t.userID, next, false, false, true); err != nil {
+		return incomeDayOut{}, err
+	}
+	return incomeDayOut{showIncome(next, today()), old.incomeDay()}, nil
 }
 
 type affordIn struct {
@@ -64,6 +106,7 @@ type affordOut struct {
 	FitsBefore *bool     `json:"fits_without_it,omitempty" jsonschema:"whether everything fits without the new plan or change"`
 	Monthly    amountOut `json:"monthly" jsonschema:"the monthly amount that was checked"`
 	Needed     float64   `json:"monthly_needed,omitempty" jsonschema:"the least a month that pays for everything on time. Left out when a deadline has already passed, as no amount helps then"`
+	NextOn     string    `json:"next_payment_on,omitempty" jsonschema:"the income day the next payments are for"`
 	Spare      float64   `json:"spare_next_month" jsonschema:"what is left of the next month's money"`
 	// So the agent can say how old the rate is
 	Rate  *Rate       `json:"dollar_rate,omitempty" jsonschema:"so'm for one dollar, used to add up plans in both currencies"`
@@ -109,7 +152,7 @@ func (t tools) afford(ctx context.Context, in affordIn) (affordOut, error) {
 	}
 	now := today()
 	check := func(plans []StoredPlan) (funding, error) {
-		f, ok := checkFunding(plans, *settings.Capacity, settings.Rate, now)
+		f, ok := checkFunding(plans, *settings.Capacity, settings.Rate, now, settings.incomeDay())
 		if !ok {
 			return f, wrong("some plans are in the other currency and there is no dollar rate yet. Ask the user to open the Monthly page once, which gets it")
 		}
@@ -147,6 +190,9 @@ func (t tools) afford(ctx context.Context, in affordIn) (affordOut, error) {
 
 	currency := settings.Capacity.Currency
 	out := affordOut{Fits: f.fits, Monthly: *showCapacity(settings.Capacity), Needed: fromMinor(f.needed, currency), Spare: fromMinor(f.spare, currency), Plans: []affordRow{}}
+	if settings.Payday != nil {
+		out.NextOn = f.nextOn
+	}
 	if in.NewPlan != nil || in.Change != nil {
 		before, err := check(plans)
 		if err != nil {

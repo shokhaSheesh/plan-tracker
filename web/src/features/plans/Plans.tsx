@@ -5,6 +5,7 @@ import { Cards, Close, Search, Table } from '../../components/icons'
 import { Select } from '../../components/Select'
 import { Photo } from '../../components/Photo'
 import { YearSwitch } from '../../components/YearSwitch'
+import { today } from '../../lib/dates'
 import { deadlineText, summarize } from '../../lib/summary'
 import { PRIORITY_OPTIONS, STATUS_KEYS, STATUSES, type Priority, type Status } from '../../lib/types'
 import { inYear, planYear, yearPart, yearsOf } from '../../lib/years'
@@ -28,7 +29,7 @@ const PRIORITY_FILTER: { value: Priority | 0; label: string }[] = [{ value: 0, l
 const NO_FILTER = { query: '', status: 'all' as Status | 'all', priority: 0 as Priority | 0 }
 
 export function Plans() {
-  const { plans: allPlans, year, setYear, openPlanForm } = useStore()
+  const { plans: allPlans, year, setYear, openPlanForm, settings: { payday } } = useStore()
   const [filter, setFilter] = useState(NO_FILTER)
   const [sort, setSort] = useState<SortKey>('deadline')
   const [view, setView] = useState<View>(() => (localStorage.getItem(VIEW) === 'cards' ? 'cards' : 'table'))
@@ -41,7 +42,7 @@ export function Plans() {
     .filter((p) => (view === 'cards' || filter.status === 'all' || p.status === filter.status)
       && (!filter.priority || p.priority === filter.priority)
       && `${p.title} ${p.category} ${p.note}`.toLowerCase().includes(query))
-    .map((plan) => ({ plan, s: summarize(plan), part: plan.status === 'done' ? null : yearPart(plan, year) }))
+    .map((plan) => ({ plan, s: summarize(plan, today(), payday), part: plan.status === 'done' ? null : yearPart(plan, year, today(), payday) }))
     .sort(SORTS[sort].by)
   const groups: { year: number | null; rows: Row[] }[] = year === 'all'
     ? [...new Set(rows.map((r) => planYear(r.plan)))].sort((a, b) => a - b).map((y) => ({ year: y, rows: rows.filter((r) => planYear(r.plan) === y) }))

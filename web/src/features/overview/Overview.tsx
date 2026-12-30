@@ -1,8 +1,8 @@
 import { Link } from 'react-router-dom'
 import { Amount, StatusPill } from '../../components/bits'
 import { checkFunding } from '../../lib/afford'
-import { formatDay, fromISO, plural, today } from '../../lib/dates'
-import { deadlineText, summarize } from '../../lib/summary'
+import { formatDay, fromISO, plural, today, toISO } from '../../lib/dates'
+import { deadlineText, nextPayment, summarize } from '../../lib/summary'
 import { CURRENCIES, STATUS_KEYS, TX, type Plan } from '../../lib/types'
 import { currentYear, inYear, planYear, planYears, yearPart, yearsOf } from '../../lib/years'
 import { YearSwitch } from '../../components/YearSwitch'
@@ -13,18 +13,19 @@ import { useMoney } from '../../useMoney'
 export function Overview() {
   const formatMoney = useMoney()
   const { plans: allPlans, year, settings, openMoneyForm, openPlanForm } = useStore()
+  const { payday } = settings
   const plans = inYear(allPlans, year)
-  const active = plans.filter((p) => p.status === 'active').map((plan) => ({ plan, s: summarize(plan) }))
+  const active = plans.filter((p) => p.status === 'active').map((plan) => ({ plan, s: summarize(plan, today(), payday) }))
   const byDeadline = active
     .filter(({ s }) => s.daysLeft !== null)
     .sort((a, b) => a.s.daysLeft! - b.s.daysLeft!)
   // One year shows everything that ends in it. All years together only look ahead.
   const onTimeline = year === 'all'
     ? byDeadline.filter(({ s }) => s.daysLeft! >= 0)
-    : plans.filter((p) => p.deadline && p.status !== 'cancelled').sort((a, b) => a.deadline!.localeCompare(b.deadline!)).map((plan) => ({ plan, s: summarize(plan) }))
+    : plans.filter((p) => p.deadline && p.status !== 'cancelled').sort((a, b) => a.deadline!.localeCompare(b.deadline!)).map((plan) => ({ plan, s: summarize(plan, today(), payday) }))
   // Late plans from earlier years still need you, so this year shows them too.
   const carried = year === currentYear()
-    ? allPlans.filter((p) => planYear(p) < year).map((plan) => ({ plan, s: summarize(plan) })).filter(({ s }) => s.pace === 'overdue')
+    ? allPlans.filter((p) => planYear(p) < year).map((plan) => ({ plan, s: summarize(plan, today(), payday) })).filter(({ s }) => s.pace === 'overdue')
     : []
   // What a coming year asks for in all. Its months differ, so one monthly amount would mislead.
   const coming = year !== 'all' && year > currentYear()
@@ -37,9 +38,11 @@ export function Overview() {
     .map((c) => ({ c, sum: current.reduce((n, { plan, s }) => (plan.currency === c ? n + s.monthly : n), 0) }))
     .filter((x) => x.sum > 0)
     .map((x) => formatMoney(x.sum, x.c))
+  // The first income day that a plan still waits for
+  const incomeOn = current.flatMap(({ plan, s }) => (s.monthly ? nextPayment(plan, payday) ?? [] : [])).map(toISO).sort()[0]
   const inTheYear = coming
     ? CURRENCIES
-      .map((c) => ({ c, sum: active.reduce((n, { plan, s }) => (plan.currency === c ? n + (yearPart(plan, year)?.target ?? (planYears(plan).length === 1 ? s.left : 0)) : n), 0) }))
+      .map((c) => ({ c, sum: active.reduce((n, { plan, s }) => (plan.currency === c ? n + (yearPart(plan, year, today(), payday)?.target ?? (planYears(plan).length === 1 ? s.left : 0)) : n), 0) }))
       .filter((x) => x.sum > 0)
       .map((x) => formatMoney(x.sum, x.c))
     : []
@@ -56,12 +59,12 @@ export function Overview() {
     const list = plans.filter((p) => p.currency === c && p.status !== 'idea' && p.status !== 'cancelled')
     return {
       c,
-      saved: list.reduce((n, p) => n + (yearPart(p, year)?.saved ?? summarize(p).saved), 0),
-      budget: list.reduce((n, p) => n + (yearPart(p, year)?.target ?? p.budget), 0),
+      saved: list.reduce((n, p) => n + (yearPart(p, year, today(), payday)?.saved ?? summarize(p).saved), 0),
+      budget: list.reduce((n, p) => n + (yearPart(p, year, today(), payday)?.target ?? p.budget), 0),
     }
   })
 
-  const funding = settings.capacity && checkFunding(allPlans, settings.capacity, settings.rate?.som ?? null)
+  const funding = settings.capacity && checkFunding(allPlans, settings.capacity, settings.rate?.som ?? null, today(), payday)
   const late = funding ? funding.rows.filter((r) => r.moveTo || r.impossible).length : 0
   const fit = !funding ? 'Check if you can afford this'
     : late ? `${plural(late, 'plan')} can't be paid for on time. See what to move` : 'All your plans fit what you can save'
@@ -82,6 +85,7 @@ export function Overview() {
             {year !== 'all' && year <= today().getFullYear() && <Link className="btn plain review" to="/review">{year} review</Link>}
           </div>
           <h1>{headline}</h1>
+          {incomeOn && !coming && <p className="hint">{incomeOn === toISO(today()) ? 'Today is your income day.' : `Your next income day is ${formatDay(incomeOn)}.`}</p>}
           {(monthly.length > 0 || waiting.length > 0) && <Link className="fit" to="/monthly">{fit}</Link>}
           {onTimeline.length > 0 && <Timeline items={onTimeline} year={year} />}
           {!plans.length && <button className="btn primary start" onClick={() => openPlanForm()}>{allPlans.length ? `Add a plan for ${year}` : 'Add your first plan'}</button>}

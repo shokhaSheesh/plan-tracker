@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { DAY, daysBetween, fromISO, MONTHS, today } from '../../lib/dates'
 import { savingStart, timelineScale, type Summary } from '../../lib/summary'
 import type { Plan } from '../../lib/types'
+import { useStore } from '../../store'
 import { barInYear, yearPart, type YearFilter } from '../../lib/years'
 
 type Item = { plan: Plan; s: Summary }
@@ -28,7 +29,8 @@ function layout(items: Item[], year: YearFilter) {
 
 export function Timeline({ items, year }: { items: Item[]; year: YearFilter }) {
   const { months, now, bars } = layout(items, year)
-  const parts = items.map(({ plan }) => yearPart(plan, year))
+  const { payday } = useStore().settings
+  const parts = items.map(({ plan }) => yearPart(plan, year, today(), payday))
   const percent = items.map(({ s }, i) => parts[i]?.percent ?? s.percent)
   return (
     <>

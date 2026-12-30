@@ -246,6 +246,7 @@ section > h2 + .mute:last-child, section > .title + .mute { margin-top: 8px; }
 .rate { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin-top: 12px; }
 .capacity { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 12px; }
 .capacity .field { flex: 0 1 280px; }
+.income { flex: 1 1 260px; padding-bottom: 11px; }
 .capacity .error { flex-basis: 100%; }
 .check > .mute { margin-top: 14px; }
 .verdict { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-top: 18px; padding: 18px 20px; border-radius: 14px; background: #fdeee4; }

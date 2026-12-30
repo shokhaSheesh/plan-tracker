@@ -91,7 +91,7 @@ describe('year review', () => {
 })
 
 describe('backup', () => {
-  const data = { plans: samplePlans(), settings: { capacity: { amount: 5_000_000, currency: 'UZS' as const }, rate: { som: 12301.66, date: '2026-12-30', manual: false } } }
+  const data = { plans: samplePlans(), settings: { capacity: { amount: 5_000_000, currency: 'UZS' as const }, rate: { som: 12301.66, date: '2026-12-30', manual: false }, payday: 5 } }
   it('reads files from before saving could begin later', () => {
     const old = { ...data, plans: data.plans.map((p) => ({ ...p, saveFrom: undefined }) as unknown as Plan) }
     expect(readBackup(makeBackup(old))).toEqual(data)
@@ -111,9 +111,12 @@ describe('backup', () => {
 
 describe('settings and rate', () => {
   it('keeps the amount from before when only one currency was used', () => {
-    expect(readSettings({ monthly: { UZS: 0, USD: 50_000 } })).toEqual({ capacity: { amount: 50_000, currency: 'USD' }, rate: null })
+    expect(readSettings({ monthly: { UZS: 0, USD: 50_000 } })).toEqual({ capacity: { amount: 50_000, currency: 'USD' }, rate: null, payday: null })
     expect(readSettings({ monthly: { UZS: 5, USD: 5 } }).capacity).toBeNull()
-    expect(readSettings({ capacity: { amount: -1, currency: 'USD' }, rate: { som: 0 } })).toEqual({ capacity: null, rate: null })
+    expect(readSettings({ capacity: { amount: -1, currency: 'USD' }, rate: { som: 0 } })).toEqual({ capacity: null, rate: null, payday: null })
+  })
+  it('keeps an income day only when it is a day of the month', () => {
+    expect([1, 31, 0, 32, 1.5, '5', null].map((payday) => readSettings({ payday }).payday)).toEqual([1, 31, null, null, null, null, null])
   })
   it('reads the Central Bank answer and refuses anything else', () => {
     expect(readRate([{ Ccy: 'USD', Nominal: '1', Rate: '12301.66', Date: '30.12.2026' }])).toEqual({ som: 12301.66, date: '2026-12-30', manual: false })

@@ -4,9 +4,9 @@ import { Amount, PriorityMark, Progress } from '../../components/bits'
 import { Close } from '../../components/icons'
 import { Photo } from '../../components/Photo'
 import { Select } from '../../components/Select'
-import { formatDay, plural } from '../../lib/dates'
+import { formatDay, plural, today, toISO } from '../../lib/dates'
 import { duplicatePlan } from '../../lib/duplicate'
-import { summarize, type Summary } from '../../lib/summary'
+import { nextPayment, summarize, type Summary } from '../../lib/summary'
 import { STATUS_OPTIONS, STATUSES, TX, type Plan, type Tx } from '../../lib/types'
 import { planYears, yearPart } from '../../lib/years'
 import { useStore } from '../../store'
@@ -43,11 +43,12 @@ export function PlanPage() {
 
 function Details({ plan }: { plan: Plan }) {
   const formatMoney = useMoney()
-  const { save, remove, notify, openPlanForm, openMoneyForm, openMoveForm } = useStore()
+  const { save, remove, notify, openPlanForm, openMoneyForm, openMoveForm, settings: { payday } } = useStore()
   const navigate = useNavigate()
   const [step, setStep] = useState('')
-  const s = summarize(plan)
-  const parts = planYears(plan).map((y) => yearPart(plan, y)).filter((p) => p !== null)
+  const s = summarize(plan, today(), payday)
+  const payOn = s.monthly ? nextPayment(plan, payday) : null
+  const parts = planYears(plan).map((y) => yearPart(plan, y, today(), payday)).filter((p) => p !== null)
   const money = (n: number) => formatMoney(n, plan.currency)
   const history = plan.transactions.toReversed().sort((a, b) => b.date.localeCompare(a.date))
 
@@ -103,7 +104,7 @@ function Details({ plan }: { plan: Plan }) {
       </div>
 
       <dl className="facts">
-        <div><dt>Save each month{s.pace === 'waiting' && ` from ${formatDay(plan.saveFrom!)}`}</dt><dd>{s.monthly ? money(s.monthly) : 'Not needed'}</dd></div>
+        <div><dt>Save each month{s.pace === 'waiting' && ` from ${formatDay(plan.saveFrom!)}`}{payOn && s.pace !== 'waiting' && `, next ${toISO(payOn) === toISO(today()) ? 'today' : formatDay(toISO(payOn))}`}</dt><dd>{s.monthly ? money(s.monthly) : 'Not needed'}</dd></div>
         <div><dt>Deadline</dt><dd className={s.pace === 'overdue' ? 'late' : ''}>{plan.deadline ? formatDay(plan.deadline) : 'None'}</dd></div>
         <div><dt>Spent</dt><dd>{money(s.spent)}</dd></div>
         <div><dt>Available now</dt><dd>{money(s.available)}</dd></div>

@@ -60,7 +60,7 @@ describe('items with their own date', () => {
     expect(dates(duplicatePlan(p, now))).toEqual(['2028-07-01', '2028-05-01', '2028-03-01', null])
   })
   it('are read from a backup, also one from before items had dates', () => {
-    const data = { plans: [trip()], settings: { capacity: null, rate: null } }
+    const data = { plans: [trip()], settings: { capacity: null, rate: null, payday: null } }
     expect(readBackup(makeBackup(data))).toEqual(data)
     const old = { ...data, plans: [{ ...trip(), items: [{ id: 'a', title: 'A', planned: 1 }] }] } as unknown as typeof data
     expect(readBackup(makeBackup(old))!.plans[0].items[0].due).toBeNull()

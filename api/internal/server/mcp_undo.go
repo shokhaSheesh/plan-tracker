@@ -109,6 +109,11 @@ type undoOut struct {
 }
 
 func (t tools) undo(ctx context.Context, in undoIn) (undoOut, error) {
+	// Read first: once the change is saved, nothing may fail, or the agent would try it again.
+	settings, err := loadSettings(ctx, t.s.pool, t.userID)
+	if err != nil {
+		return undoOut{}, err
+	}
 	plan, other, err := t.s.toggle(ctx, t.userID, in.ID, true, &t.agent.keyID)
 	if errors.Is(err, errNoChange) {
 		return undoOut{}, wrong("you made no change with this id. Use list_my_changes to find it. Only the user can undo what they or another agent did, on the History page")
@@ -121,11 +126,11 @@ func (t tools) undo(ctx context.Context, in undoIn) (undoOut, error) {
 	}
 	out := undoOut{Undone: true}
 	if plan != nil {
-		p := full(*plan, today())
+		p := full(*plan, today(), settings.incomeDay())
 		out.Plan = &p
 	}
 	if other != nil {
-		b := brief(*other, today())
+		b := brief(*other, today(), settings.incomeDay())
 		out.Other = &b
 	}
 	return out, nil
