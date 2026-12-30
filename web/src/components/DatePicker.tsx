@@ -14,9 +14,11 @@ interface Props {
   clearable?: boolean
   /** Year to open on when there is no date yet */
   openYear?: number
+  /** Shown when there is no date */
+  placeholder?: string
 }
 
-export function DatePicker({ id, value, onChange, max, clearable, openYear }: Props) {
+export function DatePicker({ id, value, onChange, max, clearable, openYear, placeholder = 'Choose a date' }: Props) {
   const button = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   // Set when the focused day should follow the cursor (keyboard moves, opening)
@@ -72,7 +74,7 @@ export function DatePicker({ id, value, onChange, max, clearable, openYear }: Pr
     <div className="control" onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) close() }}>
       <button ref={button} type="button" id={id} className="input picker" aria-haspopup="dialog" aria-expanded={open} aria-labelledby={`${id}-label ${id}`}
         onClick={() => (open ? close() : show())}>
-        <span className={value ? '' : 'mute'}>{value ? formatDay(value, true) : 'Choose a date'}</span><Calendar />
+        <span className={value ? '' : 'mute'}>{value ? formatDay(value, true) : placeholder}</span><Calendar />
       </button>
       {open && (
         <Popup anchor={button} onClose={close} className="calendar">

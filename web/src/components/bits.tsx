@@ -19,7 +19,7 @@ export function PriorityMark({ value }: { value: Priority }) {
 
 /** Savings bar. The upright mark is where savings should be today. */
 export function Progress({ plan, summary, large }: { plan: Plan; summary: Summary; large?: boolean }) {
-  const mark = plan.status === 'active' && summary.left > 0 ? summary.expected : null
+  const mark = plan.status === 'active' && summary.left > 0 && summary.pace !== 'waiting' ? summary.expected : null
   return (
     <div className={large ? 'track large' : 'track'}>
       <i style={{ width: `${summary.percent}%` }} />

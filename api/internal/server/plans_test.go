@@ -21,7 +21,11 @@ func loggedIn(t *testing.T, email string) (browser, string) {
 	if err := pool.QueryRow(t.Context(), `insert into users (email, password_hash) values ($1, 'x') returning id`, email).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{Subject: id, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))}).SignedString(secret)
+	var session string
+	if err := pool.QueryRow(t.Context(), `insert into sessions (user_id, token_hash, expires_at) values ($1, sha256(convert_to($2, 'UTF8')), now() + interval '1 hour') returning id`, id, email).Scan(&session); err != nil {
+		t.Fatal(err)
+	}
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{ID: session, Subject: id, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))}).SignedString(secret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,10 +62,10 @@ func (b browser) put(status int, p Plan) {
 }
 
 func trip() Plan {
-	deadline := "2027-04-20"
+	deadline, saveFrom := "2027-04-20", "2027-02-01"
 	return Plan{
 		ID: "trip/1 ў", Title: "Istanbul <b>'\"", Category: "Travel", Note: "line\nline 😀", Currency: "USD", Budget: maxAmount,
-		Priority: 2, Status: "active", CreatedOn: "2026-12-31", Deadline: &deadline,
+		Priority: 2, Status: "active", CreatedOn: "2026-12-31", Deadline: &deadline, SaveFrom: &saveFrom,
 		Steps: []Step{{"s2", "Visa", true}, {"s1", "Flights", false}},
 		Items: []Item{{"hotel", "Hotel", 50000}, {"food", "Food", 30000}},
 		Links: []Link{{"l1", "https://example.com/?a=1&b=%zz"}},
@@ -84,7 +88,7 @@ func TestPlanLifecycle(t *testing.T) {
 	b.put(204, p)
 	same(t, b.list(), []Plan{p})
 
-	p.Title, p.Deadline, p.Status = "Ankara", nil, "paused"
+	p.Title, p.Deadline, p.SaveFrom, p.Status = "Ankara", nil, nil, "paused"
 	p.Steps = []Step{{"s1", "Flights booked", true}, {"s3", "Pack", false}, {"s2", "Visa", true}}
 	p.Items, p.Links = p.Items[1:], []Link{}
 	b.put(204, p)
@@ -99,6 +103,21 @@ func TestPlanLifecycle(t *testing.T) {
 	b.want(204, "DELETE", path, "")
 	b.want(204, "DELETE", path, "")
 	same(t, b.list(), []Plan{older})
+}
+
+func TestSaveFrom(t *testing.T) {
+	b, _ := loggedIn(t, "savefrom@example.com")
+	p := trip()
+	for _, bad := range []string{"2027-04-20", "2027-05-01", "2027-02-30", "soon", ""} {
+		p.SaveFrom = &bad
+		b.put(400, p)
+	}
+	good := "2027-04-19"
+	p.SaveFrom = &good
+	b.put(204, p)
+	p.Deadline = nil // fine without a deadline
+	b.put(204, p)
+	same(t, b.list(), []Plan{p})
 }
 
 func TestPlansArePrivate(t *testing.T) {

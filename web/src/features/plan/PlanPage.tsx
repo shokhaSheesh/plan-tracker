@@ -8,6 +8,7 @@ import { formatDay, plural } from '../../lib/dates'
 import { duplicatePlan } from '../../lib/duplicate'
 import { summarize, type Summary } from '../../lib/summary'
 import { STATUS_OPTIONS, STATUSES, TX, type Plan, type Tx } from '../../lib/types'
+import { planYears, yearPart } from '../../lib/years'
 import { useStore } from '../../store'
 import { BudgetBreakdown } from './Breakdown'
 import { Finished } from './Finished'
@@ -22,6 +23,7 @@ function PaceNote({ plan, s }: { plan: Plan; s: Summary }) {
   const formatMoney = useMoney()
   switch (s.pace) {
     case 'overdue': return <p className="pace late">The deadline passed {plural(-s.daysLeft!, 'day')} ago</p>
+    case 'waiting': return <p className="pace good">Saving starts on {formatDay(plan.saveFrom!)}</p>
     case 'behind': return <p className="pace warn">Behind by {formatMoney(s.gap, plan.currency)}. {MARK}</p>
     case 'close': return <p className="pace good">Close to on pace. {MARK}</p>
     case 'ahead': return <p className="pace good">On pace. {MARK}</p>
@@ -45,6 +47,7 @@ function Details({ plan }: { plan: Plan }) {
   const navigate = useNavigate()
   const [step, setStep] = useState('')
   const s = summarize(plan)
+  const parts = planYears(plan).map((y) => yearPart(plan, y)).filter((p) => p !== null)
   const money = (n: number) => formatMoney(n, plan.currency)
   const history = plan.transactions.toReversed().sort((a, b) => b.date.localeCompare(a.date))
 
@@ -99,7 +102,7 @@ function Details({ plan }: { plan: Plan }) {
       </div>
 
       <dl className="facts">
-        <div><dt>Save each month</dt><dd>{s.monthly ? money(s.monthly) : 'Not needed'}</dd></div>
+        <div><dt>Save each month{s.pace === 'waiting' && ` from ${formatDay(plan.saveFrom!)}`}</dt><dd>{s.monthly ? money(s.monthly) : 'Not needed'}</dd></div>
         <div><dt>Deadline</dt><dd className={s.pace === 'overdue' ? 'late' : ''}>{plan.deadline ? formatDay(plan.deadline) : 'None'}</dd></div>
         <div><dt>Spent</dt><dd>{money(s.spent)}</dd></div>
         <div><dt>Available now</dt><dd>{money(s.available)}</dd></div>
@@ -112,6 +115,21 @@ function Details({ plan }: { plan: Plan }) {
             {plan.deadline && <p className="mute small">The dashed line is the pace needed to finish on time</p>}
             <SavingsChart plan={plan} />
           </section>
+          {parts.length > 1 && (
+            <section>
+              <h2>Year by year</h2>
+              <p className="mute small">Later years share what is left after this year's target</p>
+              <ul className="list">
+                {parts.map((p) => (
+                  <li key={p.year} className="year-part">
+                    <strong>{p.year}</strong>
+                    <div className="track"><i style={{ width: `${p.percent}%` }} /></div>
+                    <span>{money(p.saved)} <span className="mute">of {money(p.target)}</span></span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <BudgetBreakdown plan={plan} />
           <section>
             <h2>Money history</h2>

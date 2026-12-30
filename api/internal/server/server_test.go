@@ -154,6 +154,21 @@ func TestMigrateTwice(t *testing.T) {
 	}
 }
 
+// Neon's shared connections break when a query leaves a named prepared statement behind.
+func TestNoNamedStatements(t *testing.T) {
+	conn, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	var left int
+	for range 2 {
+		if err := conn.QueryRow(t.Context(), `select count(*) from pg_prepared_statements where name <> $1`, "").Scan(&left); err != nil || left != 0 {
+			t.Fatal(left, err)
+		}
+	}
+}
+
 func cookieOf(t *testing.T, res *http.Response) *http.Cookie {
 	t.Helper()
 	for _, c := range res.Cookies() {
@@ -185,15 +200,26 @@ func TestLoginAndLogout(t *testing.T) {
 	b.want(401, "GET", "/api/settings", "") // the cookie alone opens nothing
 	b.token = out["accessToken"]
 	b.want(200, "GET", "/api/settings", "")
+	other := newBrowser(t) // a second device stays logged in
+	_, out = other.want(200, "POST", "/api/auth/login", creds("login@example.com", password))
+	other.token = out["accessToken"]
 	b.want(204, "POST", "/api/auth/logout", "")
+	b.want(401, "GET", "/api/settings", "") // the access token ends with the login
+	b.want(401, "PUT", "/api/plans/x", "{}")
+	other.want(200, "GET", "/api/settings", "")
 	b.want(401, "POST", "/api/auth/refresh", "")
 	b.want(401, "POST", "/api/auth/refresh", "", "Cookie", cookieName+"="+c.Value)
 }
 
 func TestAccessToken(t *testing.T) {
 	b, id := loggedIn(t, "access@example.com")
+	_, stranger := loggedIn(t, "stranger@example.com")
+	var session string
+	if err := pool.QueryRow(t.Context(), `select id from sessions where user_id = $1`, id).Scan(&session); err != nil {
+		t.Fatal(err)
+	}
 	sign := func(m jwt.SigningMethod, key any, sub string, life time.Duration) string {
-		claims := jwt.RegisteredClaims{Subject: sub}
+		claims := jwt.RegisteredClaims{ID: session, Subject: sub}
 		if life != 0 {
 			claims.ExpiresAt = jwt.NewNumericDate(time.Now().Add(life))
 		}
@@ -209,6 +235,7 @@ func TestAccessToken(t *testing.T) {
 		"never ends":   "Bearer " + sign(jwt.SigningMethodHS256, secret, id, 0),
 		"other secret": "Bearer " + sign(jwt.SigningMethodHS256, []byte("x"), id, time.Hour),
 		"unsigned":     "Bearer " + sign(jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, id, time.Hour),
+		"other user":   "Bearer " + sign(jwt.SigningMethodHS256, secret, stranger, time.Hour),
 		"no user":      "Bearer " + sign(jwt.SigningMethodHS256, secret, "", time.Hour),
 		"not bearer":   "Basic " + b.token,
 		"empty":        "Bearer ",
@@ -333,10 +360,13 @@ func TestRefreshTokenExpires(t *testing.T) {
 func TestSetPassword(t *testing.T) {
 	addUser(t, "change@example.com")
 	b := newBrowser(t)
-	b.want(200, "POST", "/api/auth/login", creds("change@example.com", password))
+	_, out := b.want(200, "POST", "/api/auth/login", creds("change@example.com", password))
+	b.token = out["accessToken"]
+	b.want(200, "GET", "/api/settings", "")
 	if err := SetPassword(t.Context(), pool, "change@example.com", "a new password"); err != nil {
 		t.Fatal(err)
 	}
+	b.want(401, "GET", "/api/settings", "")
 	b.want(401, "POST", "/api/auth/refresh", "")
 	b.want(401, "POST", "/api/auth/login", creds("change@example.com", password))
 	b.want(200, "POST", "/api/auth/login", creds("change@example.com", "a new password"))

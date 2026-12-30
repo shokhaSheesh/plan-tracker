@@ -153,7 +153,7 @@ function Result() {
             </div>
             <div className="next">
               <span className="mute small">Next month</span>
-              {r.next ? <b>{money(r.next, capacity.currency)}</b> : <span className="mute">Nothing yet</span>}
+              {r.next ? <b>{money(r.next, capacity.currency)}</b> : <span className="mute">{r.startsOn ? `Starts ${formatDay(r.startsOn)}` : 'Nothing yet'}</span>}
               {r.next > 0 && r.plan.currency !== capacity.currency && <span className="mute small">about {money(r.nextOwn, r.plan.currency)}</span>}
             </div>
           </li>

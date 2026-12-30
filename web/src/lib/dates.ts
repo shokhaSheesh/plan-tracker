@@ -29,6 +29,14 @@ export function addMonths(d: Date, months: number): Date {
   return new Date(last.getFullYear(), last.getMonth(), Math.min(d.getDate(), last.getDate()))
 }
 
+/** How many monthly payments fit from one day to another: one on the first day, then on the same day of each month. */
+export function payments(from: Date, to: Date): number {
+  if (to <= from) return 0
+  const n = (to.getFullYear() - from.getFullYear()) * 12 + to.getMonth() - from.getMonth()
+  return addMonths(from, n) >= to ? n : n + 1
+}
+export const latest = (a: Date, b: Date) => (a > b ? a : b)
+
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 export const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
 

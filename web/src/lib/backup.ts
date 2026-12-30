@@ -21,6 +21,7 @@ const isPlan = (p: Obj) =>
   && (p.currency === 'UZS' || p.currency === 'USD') && isAmount(p.budget)
   && [1, 2, 3].includes(p.priority as number) && typeof p.status === 'string' && Object.hasOwn(STATUSES, p.status)
   && isDate(p.createdOn) && (p.deadline === null || isDate(p.deadline))
+  && (p.saveFrom === undefined || p.saveFrom === null || (isDate(p.saveFrom) && (p.deadline === null || (p.saveFrom as string) < (p.deadline as string))))
   && (p.photo === null || (typeof p.photo === 'string' && p.photo.startsWith('data:image/')))
   && listOf(p.transactions, (t) => isId(t.id) && typeof t.kind === 'string' && Object.hasOwn(TX, t.kind) && isDate(t.date) && isAmount(t.amount) && isText(t.note) && (t.itemId === undefined || isId(t.itemId)))
   && listOf(p.steps, (s) => isId(s.id) && isText(s.title) && typeof s.done === 'boolean')
@@ -32,7 +33,8 @@ export function readBackup(text: string): Backup | null {
   let data: unknown
   try { data = JSON.parse(text) } catch { return null }
   if (!isObj(data) || data.app !== 'plan-tracker' || data.version !== 1 || !listOf(data.plans, isPlan)) return null
-  const plans = data.plans as Plan[]
+  // Backups from before this field existed don't have it.
+  const plans = (data.plans as Plan[]).map((p) => ({ ...p, saveFrom: p.saveFrom ?? null }))
   if (!unique(plans)) return null
   return { plans, settings: readSettings(data.settings) }
 }

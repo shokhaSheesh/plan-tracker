@@ -20,6 +20,7 @@ export function samplePlans(): Plan[] {
     budget: budget * MINOR[currency],
     createdOn: on(from),
     deadline: to === null ? null : on(to),
+    saveFrom: null,
     transactions: entries.map(([kind, day, amount, text = ''], i) => {
       const item = kind === 'spend' ? items.findIndex(([name]) => name === text) : -1
       return { id: `${n}-t${i}`, kind, date: on(day), amount: amount * MINOR[currency], note: text, ...(item >= 0 && { itemId: `${n}-i${item}` }) }

@@ -148,6 +148,28 @@ section > h2 + .mute:last-child, section > .title + .mute { margin-top: 8px; }
 .tabs button { flex: none; min-height: 44px; border: 0; background: none; border-radius: 10px; padding: 0 14px; font-weight: 600; color: var(--mute); }
 .tabs button:hover { background: var(--soft); }
 .tabs button[aria-pressed='true'] { background: var(--tint); color: var(--ink); }
+.tabs[hidden] { display: none; }
+.views { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--soft); }
+.views button { display: flex; align-items: center; gap: 7px; min-height: 38px; padding: 0 12px; border: 0; border-radius: 9px; background: none; color: var(--mute); font-weight: 600; }
+.views button:hover { color: var(--ink); }
+.views button[aria-pressed='true'] { background: var(--tint); color: var(--ink); }
+.total-line { margin-top: 6px; }
+.board { display: grid; grid-template-columns: repeat(5, minmax(200px, 1fr)); gap: 12px; margin-top: 18px; overflow-x: auto; padding: 3px; margin-inline: -3px; }
+.board > section { margin: 0; padding: 10px; border-radius: 14px; background: var(--soft); }
+.board > section[data-over] { background: var(--field); box-shadow: inset 0 0 0 2px var(--save); }
+.board h2 { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 0; font-size: 14px; }
+.board ul { display: grid; gap: 10px; margin-top: 10px; }
+.card { position: relative; display: grid; gap: 8px; padding: 12px; border-radius: 11px; background: var(--bg); cursor: grab; }
+.card:hover { box-shadow: inset 0 0 0 1px var(--lane); }
+.card[data-dragged] { opacity: .45; }
+.card :is(img, .img) { width: 100%; height: 84px; object-fit: cover; border-radius: 8px; }
+.card strong { overflow-wrap: anywhere; }
+/* The whole card opens the plan, except the status menu above it. */
+.card a::after { content: ''; position: absolute; inset: 0; border-radius: 11px; }
+.card a + .small { margin-top: -8px; }
+.card-facts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; }
+.card .control { z-index: 1; position: relative; }
+.card .picker { min-height: 40px; padding-block: 6px; font-size: 14px; border-color: var(--line); }
 .row { display: grid; grid-template-columns: minmax(0, 2.1fr) 104px 92px minmax(0, 1.3fr) minmax(0, 2.2fr); gap: 20px; align-items: center; padding: 14px 8px; margin-inline: -8px; border-radius: 10px; }
 .row:hover { background: var(--soft); }
 .row strong { display: block; overflow-wrap: anywhere; }
@@ -187,6 +209,10 @@ section > h2 + .mute:last-child, section > .title + .mute { margin-top: 8px; }
 .photo .btn { position: absolute; right: 12px; bottom: 12px; background: var(--bg); }
 .name { display: flex; align-items: center; gap: 12px; }
 .name :is(img, .img) { width: 44px; height: 44px; flex: none; object-fit: cover; border-radius: 9px; }
+.year-part { display: grid; grid-template-columns: 52px minmax(0, 1fr) minmax(0, 1.4fr); align-items: center; gap: 16px; padding: 12px 0; }
+.year-part .track { margin: 0; }
+.year-part > span { text-align: right; }
+.going { margin-top: 40px; }
 .item { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 14px; }
 .entry strong { overflow-wrap: anywhere; }
 .track.over > i { background: var(--late); }
@@ -292,7 +318,16 @@ footer .w { display: flex; flex-wrap: wrap; align-items: center; justify-content
   .fund { grid-template-columns: minmax(0, 1fr) auto; }
   .fund > .priority { grid-area: 1 / 2; justify-self: end; }
 }
+@media (max-width: 1100px) { .board { grid-template-columns: repeat(5, 236px); } }
 @media (max-width: 600px) {
+  /* Cards move with their menu here, so empty columns have no use. */
+  .board { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: min(78vw, 300px); scroll-snap-type: x proximity; }
+  .board > section[data-empty] { display: none; }
+  .board > section { scroll-snap-align: center; }
+  .views { flex: 1 1 100%; }
+  .views button { flex: 1; justify-content: center; min-height: 44px; }
+  .year-part { grid-template-columns: 44px minmax(0, 1fr); gap: 6px 12px; }
+  .year-part > span { grid-column: 1 / -1; text-align: left; }
   .flow-bars > div:nth-child(even) span { visibility: hidden; }
   .flow-bars span { white-space: nowrap; }
   .capacity .field { flex: 1 1 100%; }

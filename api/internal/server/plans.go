@@ -27,9 +27,11 @@ type Plan struct {
 	Status    string  `json:"status"`
 	CreatedOn string  `json:"createdOn"`
 	Deadline  *string `json:"deadline"`
-	Steps     []Step  `json:"steps"`
-	Items     []Item  `json:"items"`
-	Links     []Link  `json:"links"`
+	// When saving begins, or null for CreatedOn
+	SaveFrom *string `json:"saveFrom"`
+	Steps    []Step  `json:"steps"`
+	Items    []Item  `json:"items"`
+	Links    []Link  `json:"links"`
 	// The address that uploading a photo returned
 	Photo *string `json:"photo"`
 }
@@ -134,7 +136,7 @@ func (s *Server) deletePlan(w http.ResponseWriter, r *http.Request, userID strin
 func (s *Server) plans(ctx context.Context, userID string) ([]StoredPlan, error) {
 	rows, err := s.pool.Query(ctx, `
 		select id, title, category, note, currency, budget, priority, status,
-			to_char(created_on, 'YYYY-MM-DD'), to_char(deadline, 'YYYY-MM-DD'),
+			to_char(created_on, 'YYYY-MM-DD'), to_char(deadline, 'YYYY-MM-DD'), to_char(save_from, 'YYYY-MM-DD'),
 			(select coalesce(json_agg(json_build_object('id', id, 'title', title, 'done', done) order by position), '[]')
 				from plan_steps where user_id = p.user_id and plan_id = p.id),
 			(select coalesce(json_agg(json_build_object('id', id, 'title', title, 'planned', planned) order by position), '[]')
@@ -160,13 +162,13 @@ func savePlan(ctx context.Context, tx pgx.Tx, userID string, p Plan) error {
 	}
 	// This also locks the plan's row, so two saves of one plan can't mix.
 	_, err := tx.Exec(ctx, `
-			insert into plans (user_id, id, title, category, note, currency, budget, priority, status, created_on, deadline, photo)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::date, $11::text::date, $12)
+			insert into plans (user_id, id, title, category, note, currency, budget, priority, status, created_on, deadline, photo, save_from)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::date, $11::text::date, $12, $13::text::date)
 			on conflict (user_id, id) do update set
 				title = excluded.title, category = excluded.category, note = excluded.note, currency = excluded.currency,
 				budget = excluded.budget, priority = excluded.priority, status = excluded.status,
-				created_on = excluded.created_on, deadline = excluded.deadline, photo = excluded.photo`,
-		userID, p.ID, p.Title, p.Category, p.Note, p.Currency, p.Budget, p.Priority, p.Status, p.CreatedOn, p.Deadline, photo)
+				created_on = excluded.created_on, deadline = excluded.deadline, photo = excluded.photo, save_from = excluded.save_from`,
+		userID, p.ID, p.Title, p.Category, p.Note, p.Currency, p.Budget, p.Priority, p.Status, p.CreatedOn, p.Deadline, photo, p.SaveFrom)
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.ConstraintName == "plans_photo" {
 		return errNoPhoto
 	}
@@ -220,6 +222,12 @@ func (p Plan) check() error {
 	}
 	if p.Deadline != nil {
 		errs = append(errs, checkDate("deadline", *p.Deadline))
+	}
+	if p.SaveFrom != nil {
+		errs = append(errs, checkDate("saveFrom", *p.SaveFrom))
+		if p.Deadline != nil && *p.SaveFrom >= *p.Deadline { // as text, these dates sort like dates
+			errs = append(errs, errors.New("saveFrom must be before the deadline"))
+		}
 	}
 	errs = append(errs,
 		checkRows("steps", p.Steps, maxRows, func(s Step) (string, error) {

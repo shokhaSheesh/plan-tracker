@@ -18,7 +18,7 @@ import (
 
 // How login works:
 //   - The access token (a JWT) goes in the Authorization header of every request. It lives 15 minutes,
-//     is checked without the database, and the app keeps it only in memory.
+//     and the app keeps it only in memory. It carries the id of its login, so logging out ends it at once.
 //   - The refresh token gets a new access token. It lives 30 days in a cookie that scripts can't read,
 //     and is replaced each time it is used. Using an old one again means it was copied, so that login ends.
 const (
@@ -103,6 +103,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	token := rand.Text()
+	var session string
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `delete from login_attempts where email = $1`, email); err != nil {
 			return err
@@ -110,16 +111,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.Exec(ctx, `delete from sessions where expires_at < now()`); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `insert into sessions (token_hash, user_id, expires_at) values ($1, $2, now() + $3::interval)`,
-			hashToken(token), user.ID, refreshLife)
-		return err
+		return tx.QueryRow(ctx, `insert into sessions (token_hash, user_id, expires_at) values ($1, $2, now() + $3::interval) returning id`,
+			hashToken(token), user.ID, refreshLife).Scan(&session)
 	})
 	if err != nil {
 		broke(w, r, err)
 		return
 	}
 	s.setCookie(w, token, refreshLife)
-	s.replyToken(w, r, user)
+	s.replyToken(w, r, user, session)
 }
 
 // refresh trades the refresh token for a new access token and a new refresh token.
@@ -129,7 +129,7 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnauthorized, "Log in first")
 		return
 	}
-	user, next, err := s.rotate(r.Context(), hashToken(c.Value))
+	user, session, next, err := s.rotate(r.Context(), hashToken(c.Value))
 	if errors.Is(err, errLoggedOut) {
 		s.setCookie(w, "", -1)
 		fail(w, http.StatusUnauthorized, "Log in first")
@@ -142,20 +142,19 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 	if next != "" {
 		s.setCookie(w, next, refreshLife)
 	}
-	s.replyToken(w, r, user)
+	s.replyToken(w, r, user, session)
 }
 
 // rotate replaces a refresh token. next is empty when another tab has just replaced it.
-func (s *Server) rotate(ctx context.Context, hash []byte) (user User, next string, err error) {
+func (s *Server) rotate(ctx context.Context, hash []byte) (user User, session, next string, err error) {
 	stolen := false
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var id string
 		var current, recent bool
 		err := tx.QueryRow(ctx, `
 			select s.id, u.id, u.email, s.token_hash = $1, s.rotated_at > now() - $2::interval
 			from sessions s join users u on u.id = s.user_id
 			where (s.token_hash = $1 or s.previous_hash = $1) and s.expires_at > now()
-			for update of s`, hash, refreshGrace).Scan(&id, &user.ID, &user.Email, &current, &recent)
+			for update of s`, hash, refreshGrace).Scan(&session, &user.ID, &user.Email, &current, &recent)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errLoggedOut
 		}
@@ -167,20 +166,20 @@ func (s *Server) rotate(ctx context.Context, hash []byte) (user User, next strin
 				return nil
 			}
 			stolen = true
-			_, err := tx.Exec(ctx, `delete from sessions where id = $1`, id)
+			_, err := tx.Exec(ctx, `delete from sessions where id = $1`, session)
 			return err
 		}
 		next = rand.Text()
 		_, err = tx.Exec(ctx, `
 			update sessions set token_hash = $2, previous_hash = token_hash, rotated_at = now(), expires_at = now() + $3::interval
-			where id = $1`, id, hashToken(next), refreshLife)
+			where id = $1`, session, hashToken(next), refreshLife)
 		return err
 	})
 	if err == nil && stolen {
 		slog.Warn("old refresh token used again, login ended", "user", user.ID)
 		err = errLoggedOut
 	}
-	return user, next, err
+	return user, session, next, err
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
@@ -194,10 +193,10 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) replyToken(w http.ResponseWriter, r *http.Request, user User) {
+func (s *Server) replyToken(w http.ResponseWriter, r *http.Request, user User, session string) {
 	now := time.Now()
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
-		Subject: user.ID, IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(accessLife)),
+		ID: session, Subject: user.ID, IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(accessLife)),
 	}).SignedString(s.secret)
 	if err != nil {
 		broke(w, r, err)
@@ -206,7 +205,7 @@ func (s *Server) replyToken(w http.ResponseWriter, r *http.Request, user User) {
 	reply(w, http.StatusOK, loginReply{token, int(accessLife.Seconds()), user})
 }
 
-// withUser lets only requests with a valid access token through. Handlers get the user's id as an
+// withUser lets only requests with a valid access token through, while its login still exists. Handlers get the user's id as an
 // argument, so none of them can be written without deciding whose data it touches.
 func (s *Server) withUser(next func(w http.ResponseWriter, r *http.Request, userID string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -214,7 +213,18 @@ func (s *Server) withUser(next func(w http.ResponseWriter, r *http.Request, user
 		var claims jwt.RegisteredClaims
 		_, err := jwt.ParseWithClaims(token, &claims, func(*jwt.Token) (any, error) { return s.secret, nil },
 			jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
-		if !strings.EqualFold(scheme, "Bearer") || err != nil || claims.Subject == "" {
+		if !strings.EqualFold(scheme, "Bearer") || err != nil || claims.Subject == "" || claims.ID == "" {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			fail(w, http.StatusUnauthorized, "Log in first")
+			return
+		}
+		var open bool
+		if err := s.pool.QueryRow(r.Context(), `select exists (select 1 from sessions where id = $1 and user_id = $2 and expires_at > now())`,
+			claims.ID, claims.Subject).Scan(&open); err != nil {
+			broke(w, r, err)
+			return
+		}
+		if !open {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			fail(w, http.StatusUnauthorized, "Log in first")
 			return

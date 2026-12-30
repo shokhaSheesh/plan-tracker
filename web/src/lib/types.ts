@@ -61,6 +61,8 @@ export interface Plan {
   createdOn: string
   /** YYYY-MM-DD, or null when there is no deadline */
   deadline: string | null
+  /** YYYY-MM-DD when saving begins, or null to begin on createdOn */
+  saveFrom: string | null
   transactions: Tx[]
   steps: Step[]
   items: Item[]

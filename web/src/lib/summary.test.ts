@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { fromISO, payments } from './dates'
 import { formatMoney, groupDigits, parseMoney } from './money'
 import { deadlineText, summarize } from './summary'
 import type { Plan, TxKind } from './types'
@@ -6,7 +7,7 @@ import type { Plan, TxKind } from './types'
 const now = new Date(2026, 5, 15)
 const plan = (over: Partial<Plan>, tx: [TxKind, number][] = []): Plan => ({
   id: 'p', title: 'Test', category: '', note: '', currency: 'UZS', budget: 10_000_000, priority: 2,
-  status: 'active', createdOn: '2026-05-16', deadline: '2026-07-15', steps: [], items: [], links: [], photo: null,
+  status: 'active', createdOn: '2026-05-16', deadline: '2026-07-15', saveFrom: null, steps: [], items: [], links: [], photo: null,
   transactions: tx.map(([kind, amount], i) => ({ id: String(i), kind, amount, date: '2026-06-01', note: '' })),
   ...over,
 })
@@ -28,6 +29,21 @@ describe('summarize', () => {
     const late = plan({ deadline: '2026-06-14' })
     expect(summarize(late, now).pace).toBe('overdue')
     expect(deadlineText(late, summarize(late, now))).toBe('1 day late')
+  })
+  it('waits until saving begins, then spreads over the time that is left', () => {
+    const s = summarize(plan({ createdOn: '2026-06-15', saveFrom: '2026-08-15', deadline: '2026-10-15' }), now)
+    expect(s).toMatchObject({ pace: 'waiting', gap: 0, expected: 0, monthly: 5_000_000 })
+    // From that day on, the pace counts from there and not from when the plan was made
+    const later = plan({ createdOn: '2026-01-01', saveFrom: '2026-06-15', deadline: '2026-10-15' })
+    expect(summarize(later, now)).toMatchObject({ pace: 'ahead', expected: 0 })
+    expect(summarize(plan({ saveFrom: '2026-07-01' }, [['deposit', 10_000_000]]), now).pace).toBe('funded')
+  })
+  it('counts the months you can pay in, not the days', () => {
+    // February and March
+    expect(summarize(plan({ currency: 'USD', budget: 250_000, saveFrom: '2027-02-01', deadline: '2027-03-31' }), new Date(2026, 11, 31)).monthly).toBe(125_000)
+    const count = (a: string, b: string) => payments(fromISO(a), fromISO(b))
+    expect([count('2027-02-01', '2027-03-31'), count('2027-01-01', '2027-04-01'), count('2026-12-31', '2027-03-31'), count('2027-01-15', '2027-02-16'), count('2027-01-01', '2027-01-02')]).toEqual([2, 3, 3, 2, 1])
+    expect(count('2027-01-02', '2027-01-02')).toBe(0)
   })
   it('never asks for more a month than is left', () => {
     expect(summarize(plan({ deadline: '2026-06-20' }, [['deposit', 9_995_000]]), now).monthly).toBe(5_000)

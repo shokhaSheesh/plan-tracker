@@ -1,6 +1,6 @@
 import { addMonths, fromISO, today, toISO } from './dates'
 import type { Currency, Plan } from './types'
-import { inYear, planYear } from './years'
+import { planYear, planYears } from './years'
 
 export interface MoneyYear { currency: Currency; saved: number; spent: number; months: number[]; best: number }
 
@@ -21,18 +21,20 @@ export function moneyInYear(plans: Plan[], year: number, currency: Currency): Mo
 }
 
 export function reviewPlans(plans: Plan[], year: number) {
-  const list = inYear(plans, year)
+  const list = plans.filter((p) => planYear(p) === year)
   return {
     all: list,
     done: list.filter((p) => p.status === 'done'),
     unfinished: list.filter((p) => p.status !== 'done' && p.status !== 'cancelled'),
+    /** Longer plans, with a deadline in a later year */
+    going: plans.filter((p) => planYear(p) > year && planYears(p).includes(year) && p.status !== 'done' && p.status !== 'cancelled'),
   }
 }
 
 /** Past years with a plan or money in them, and this year. */
 export function reviewYears(plans: Plan[], now: Date = today()): number[] {
   const current = now.getFullYear()
-  const used = plans.flatMap((p) => [planYear(p, now), ...p.transactions.map((t) => fromISO(t.date).getFullYear())])
+  const used = plans.flatMap((p) => [...planYears(p, now), ...p.transactions.map((t) => fromISO(t.date).getFullYear())])
   return [...new Set([current, ...used])].filter((y) => y <= current).sort((a, b) => a - b)
 }
 

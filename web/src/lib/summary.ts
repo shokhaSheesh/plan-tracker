@@ -1,7 +1,7 @@
-import { DAY, daysBetween, formatDay, fromISO, plural, today } from './dates'
+import { DAY, daysBetween, formatDay, fromISO, latest, payments, plural, today } from './dates'
 import type { Currency, Plan } from './types'
 
-export type Pace = 'overdue' | 'behind' | 'close' | 'ahead' | 'funded' | null
+export type Pace = 'overdue' | 'waiting' | 'behind' | 'close' | 'ahead' | 'funded' | null
 
 export interface Summary {
   saved: number
@@ -14,14 +14,17 @@ export interface Summary {
   expected: number | null
   /** Rounded amount behind the expected savings */
   gap: number
-  /** Needed each month from now on; 0 when nothing is needed */
+  /** Needed each month from now on, or from the day saving begins; 0 when nothing is needed */
   monthly: number
   pace: Pace
 }
 
-export const DAYS_PER_MONTH = 30.4
+const DAYS_PER_MONTH = 30.4
 const ROUND_TO: Record<Currency, number> = { UZS: 10_000, USD: 100 }
 export const roundUp = (n: number, c: Currency) => Math.ceil(n / ROUND_TO[c]) * ROUND_TO[c]
+
+/** The day saving begins */
+export const savingStart = (plan: Plan) => plan.saveFrom ?? plan.createdOn
 
 export function summarize(plan: Plan, now: Date = today()): Summary {
   let saved = 0
@@ -35,7 +38,7 @@ export function summarize(plan: Plan, now: Date = today()): Summary {
   let daysLeft: number | null = null
   let expected: number | null = null
   if (plan.deadline) {
-    const start = fromISO(plan.createdOn)
+    const start = fromISO(savingStart(plan))
     const end = fromISO(plan.deadline)
     daysLeft = daysBetween(now, end)
     const total = end.getTime() - start.getTime()
@@ -50,8 +53,9 @@ export function summarize(plan: Plan, now: Date = today()): Summary {
     else if (daysLeft !== null && expected !== null) {
       if (daysLeft < 0) pace = 'overdue'
       else {
-        pace = saved < expected * 0.9 ? 'behind' : saved < expected ? 'close' : 'ahead'
-        monthly = Math.min(left, roundUp(left / Math.max(1, daysLeft / DAYS_PER_MONTH), plan.currency))
+        const start = fromISO(savingStart(plan))
+        pace = start > now ? 'waiting' : saved < expected * 0.9 ? 'behind' : saved < expected ? 'close' : 'ahead'
+        monthly = Math.min(left, roundUp(left / Math.max(1, payments(latest(now, start), fromISO(plan.deadline!))), plan.currency))
       }
     }
   }

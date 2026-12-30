@@ -1,10 +1,10 @@
 import { Link } from 'react-router-dom'
 import { Amount, StatusPill } from '../../components/bits'
 import { checkFunding } from '../../lib/afford'
-import { formatDay, plural, today } from '../../lib/dates'
+import { formatDay, fromISO, plural, today } from '../../lib/dates'
 import { deadlineText, summarize } from '../../lib/summary'
-import { CURRENCIES, STATUS_KEYS, TX } from '../../lib/types'
-import { currentYear, inYear, planYear, yearsOf } from '../../lib/years'
+import { CURRENCIES, STATUS_KEYS, TX, type Plan } from '../../lib/types'
+import { currentYear, inYear, planYear, planYears, yearPart, yearsOf } from '../../lib/years'
 import { YearSwitch } from '../../components/YearSwitch'
 import { useStore } from '../../store'
 import { Timeline } from './Timeline'
@@ -26,22 +26,38 @@ export function Overview() {
   const carried = year === currentYear()
     ? allPlans.filter((p) => planYear(p) < year).map((plan) => ({ plan, s: summarize(plan) })).filter(({ s }) => s.pace === 'overdue')
     : []
+  // What a coming year asks for in all. Its months differ, so one monthly amount would mislead.
+  const coming = year !== 'all' && year > currentYear()
   const attention = [...carried, ...byDeadline.filter(({ s }) => s.pace === 'overdue' || s.pace === 'behind')]
 
+  // Plans whose saving begins later don't ask for money yet.
+  const waiting = active.filter(({ s }) => s.pace === 'waiting').sort((a, b) => a.plan.saveFrom!.localeCompare(b.plan.saveFrom!))
+  const current = active.filter(({ s }) => s.pace !== 'waiting')
   const monthly = CURRENCIES
-    .map((c) => ({ c, sum: active.reduce((n, { plan, s }) => (plan.currency === c ? n + s.monthly : n), 0) }))
+    .map((c) => ({ c, sum: current.reduce((n, { plan, s }) => (plan.currency === c ? n + s.monthly : n), 0) }))
     .filter((x) => x.sum > 0)
     .map((x) => formatMoney(x.sum, x.c))
+  const inTheYear = coming
+    ? CURRENCIES
+      .map((c) => ({ c, sum: active.reduce((n, { plan, s }) => (plan.currency === c ? n + (yearPart(plan, year)?.target ?? (planYears(plan).length === 1 ? s.left : 0)) : n), 0) }))
+      .filter((x) => x.sum > 0)
+      .map((x) => formatMoney(x.sum, x.c))
+    : []
+  // A longer plan is in several years. Each shows only its own money, and this year also what came before.
+  const shows = (plan: Plan, date: string) => {
+    const y = fromISO(date).getFullYear()
+    return year === 'all' || planYears(plan).length === 1 || y === year || (y < year && !coming)
+  }
   const recent = plans
-    .flatMap((plan) => plan.transactions.map((tx) => ({ plan, tx })))
+    .flatMap((plan) => plan.transactions.filter((tx) => shows(plan, tx.date)).map((tx) => ({ plan, tx })))
     .sort((a, b) => b.tx.date.localeCompare(a.tx.date))
     .slice(0, 5)
   const totals = CURRENCIES.map((c) => {
     const list = plans.filter((p) => p.currency === c && p.status !== 'idea' && p.status !== 'cancelled')
     return {
       c,
-      saved: list.reduce((n, p) => n + summarize(p).saved, 0),
-      budget: list.reduce((n, p) => n + p.budget, 0),
+      saved: list.reduce((n, p) => n + (yearPart(p, year)?.saved ?? summarize(p).saved), 0),
+      budget: list.reduce((n, p) => n + (yearPart(p, year)?.target ?? p.budget), 0),
     }
   })
 
@@ -50,11 +66,12 @@ export function Overview() {
   const fit = !funding ? 'Check if you can afford this'
     : late ? `${plural(late, 'plan')} can't be paid for on time. See what to move` : 'All your plans fit what you can save'
   const done = plans.filter((p) => p.status === 'done').length
-  const scope = year === 'all' ? '' : `${year} `
   let headline = `${done} of ${plural(plans.length, 'plan')} done${year === 'all' ? '' : ` in ${year}`}`
   if (!allPlans.length) headline = 'What are you saving for first?'
   else if (!plans.length) headline = `Nothing planned for ${year} yet`
-  else if (monthly.length) headline = `Save ${monthly.join(' and ')} a month to meet your ${scope}deadlines`
+  else if (inTheYear.length) headline = `Save ${inTheYear.join(' and ')} in ${year}`
+  else if (monthly.length && !coming) headline = `Save ${monthly.join(' and ')} a month ${year === 'all' ? 'to meet your deadlines' : `in ${year}`}`
+  else if (waiting.length && !coming) headline = `Saving starts on ${formatDay(waiting[0].plan.saveFrom!)}`
 
   return (
     <>
@@ -65,7 +82,7 @@ export function Overview() {
             {year !== 'all' && year <= today().getFullYear() && <Link className="btn plain review" to="/review">{year} review</Link>}
           </div>
           <h1>{headline}</h1>
-          {monthly.length > 0 && <Link className="fit" to="/monthly">{fit}</Link>}
+          {(monthly.length > 0 || waiting.length > 0) && <Link className="fit" to="/monthly">{fit}</Link>}
           {onTimeline.length > 0 && <Timeline items={onTimeline} year={year} />}
           {!plans.length && <button className="btn primary start" onClick={() => openPlanForm()}>{allPlans.length ? `Add a plan for ${year}` : 'Add your first plan'}</button>}
         </div>
@@ -73,7 +90,7 @@ export function Overview() {
       {(plans.length > 0 || attention.length > 0) && (
         <div className="w columns">
           <div>
-            <section>
+            <section hidden={coming}>
               <h2>Needs attention</h2>
               {attention.length ? (
                 <ul className="list">
@@ -93,6 +110,22 @@ export function Overview() {
                 </ul>
               ) : <p className="mute">Nothing is late or behind.</p>}
             </section>
+            {waiting.length > 0 && (
+              <section>
+                <h2>Starting later</h2>
+                <ul className="list">
+                  {waiting.map(({ plan, s }) => (
+                    <li key={plan.id} className="entry">
+                      <div>
+                        <Link to={`/plans/${plan.id}`}>{plan.title}</Link>
+                        <div className="mute small">From {formatDay(plan.saveFrom!)}</div>
+                      </div>
+                      <b>{formatMoney(s.monthly, plan.currency)} a month</b>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             <section>
               <h2>Recent money</h2>
               {recent.length ? (

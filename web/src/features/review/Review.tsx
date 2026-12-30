@@ -5,6 +5,7 @@ import { convert } from '../../lib/rate'
 import { moneyInYear, moveToYear, nextYear, reviewPlans, reviewYears, type MoneyYear } from '../../lib/review'
 import { summarize } from '../../lib/summary'
 import { CURRENCIES, STATUSES, type Plan } from '../../lib/types'
+import { yearPart } from '../../lib/years'
 import { useStore } from '../../store'
 import { useMoney } from '../../useMoney'
 
@@ -13,7 +14,7 @@ export function Review() {
   const money = useMoney()
   const years = reviewYears(plans)
   const year = selected !== 'all' && years.includes(selected) ? selected : today().getFullYear()
-  const { all, done, unfinished } = reviewPlans(plans, year)
+  const { all, done, unfinished, going } = reviewPlans(plans, year)
   const flows = CURRENCIES.map((c) => moneyInYear(plans, year, c)).filter((m) => m.spent > 0 || m.months.some((n) => n !== 0))
   const target = nextYear(year)
   const movable = unfinished.filter((p) => p.deadline)
@@ -26,7 +27,7 @@ export function Review() {
       <div className="hero">
         <div className="w">
           <YearSwitch years={years} value={year} all={false} />
-          <h1>{all.length ? `You finished ${done.length} of ${plural(all.length, 'plan')} in ${year}` : `No plans in ${year}`}</h1>
+          <h1>{all.length ? `You finished ${done.length} of ${plural(all.length, 'plan')} in ${year}` : going.length ? `No plan had its deadline in ${year}` : `No plans in ${year}`}</h1>
           {flows.length ? <div className="flows">{flows.map((f) => <Flow key={f.currency} flow={f} />)}</div> : <p className="hint">No money was saved or spent this year.</p>}
           {together !== null && together > 0 && <p className="hint">Together you saved about {money(together, 'UZS')}, at today's rate.</p>}
         </div>
@@ -53,6 +54,22 @@ export function Review() {
               {movable.length > 0 && <p className="mute small key">Moving keeps the day and month. You can change the date on the plan.</p>}
             </>
           ) : <p className="mute">Nothing was left open in {year}.</p>}
+          {going.length > 0 && (
+            <div className="going">
+              <h2>Still going</h2>
+              <ul className="list">
+                {going.map((p) => {
+                  const part = yearPart(p, year)
+                  return (
+                    <li key={p.id} className="entry">
+                      <div><Link to={`/plans/${p.id}`}><strong>{p.title}</strong></Link>
+                        <div className="mute small">{part ? `${money(part.saved, p.currency)} of ${money(part.target, p.currency)} saved in ${year}. ` : ''}Deadline {formatDay(p.deadline!, true)}</div></div>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
         </section>
         <section>
           <h2>Finished</h2>

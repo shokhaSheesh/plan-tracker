@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { today, toISO } from '../lib/dates'
 import { groupDigits, MINOR, parseMoney } from '../lib/money'
 import { CURRENCY_OPTIONS, PRIORITY_OPTIONS, STATUS_OPTIONS, type Currency, type Plan, type PlanFields, type Priority, type Status } from '../lib/types'
-import { planYear } from '../lib/years'
+import { planYears } from '../lib/years'
 import { useStore } from '../store'
 import { DatePicker } from './DatePicker'
 import { Dialog } from './Dialog'
@@ -19,6 +19,7 @@ export function PlanForm({ plan, template, onClose }: { plan?: Plan; template?: 
   const [budget, setBudget] = useState(source ? groupDigits(String(source.budget / MINOR[source.currency])) : '')
   const [currency, setCurrency] = useState<Currency>(source?.currency ?? 'UZS')
   const [deadline, setDeadline] = useState(source?.deadline ?? '')
+  const [saveFrom, setSaveFrom] = useState(source?.saveFrom ?? '')
   const [category, setCategory] = useState(source?.category ?? '')
   const [priority, setPriority] = useState<Priority>(source?.priority ?? 2)
   const [status, setStatus] = useState<Status>(source?.status ?? 'active')
@@ -41,8 +42,9 @@ export function PlanForm({ plan, template, onClose }: { plan?: Plan; template?: 
       setError(`Enter a budget above zero, for example ${currency === 'UZS' ? '5,000,000' : '1,200'}.`)
       return budgetRef.current?.focus()
     }
+    if (saveFrom && deadline && saveFrom >= deadline) return setError('Start saving before the deadline.')
     const fields: PlanFields = {
-      title: title.trim(), budget: amount, currency, deadline: deadline || null,
+      title: title.trim(), budget: amount, currency, deadline: deadline || null, saveFrom: saveFrom || null,
       category: category.trim() || 'Other', priority, status, note: note.trim(),
     }
     if (plan) save({ ...plan, ...fields }, 'Changes saved')
@@ -50,8 +52,8 @@ export function PlanForm({ plan, template, onClose }: { plan?: Plan; template?: 
       const id = template?.id ?? crypto.randomUUID()
       const created: Plan = { id, createdOn: toISO(today()), transactions: [], steps: [], items: [], links: [], photo: null, ...template, ...fields }
       save(created, 'Plan added')
-      // Follow the plan to its year, so it is there when you go back to the list
-      if (year !== 'all') setYear(planYear(created))
+      // Go to a year the plan runs in, so it is there when you go back to the list
+      if (year !== 'all' && !planYears(created).includes(year)) setYear(planYears(created)[0])
       navigate(`/plans/${id}`)
     }
     onClose()
@@ -69,10 +71,13 @@ export function PlanForm({ plan, template, onClose }: { plan?: Plan; template?: 
         <Field label="Currency">
           {(id) => <Select id={id} value={currency} options={CURRENCY_OPTIONS} onChange={setCurrency} disabled={currencyLocked} />}
         </Field>
+        <Field label="Start saving">
+          {(id) => <DatePicker id={id} value={saveFrom} onChange={setSaveFrom} clearable placeholder={plan ? 'When it was added' : 'Right away'} />}
+        </Field>
         <Field label="Deadline (optional)">
           {(id) => <DatePicker id={id} value={deadline} onChange={setDeadline} clearable openYear={year === 'all' ? undefined : year} />}
         </Field>
-        <Field label="Category">
+        <Field label="Category" full>
           {(id) => <SuggestInput id={id} value={category} onChange={setCategory} suggestions={categories} maxLength={30} />}
         </Field>
         <Field label="Priority">

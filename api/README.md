@@ -4,6 +4,7 @@ Go and Postgres. Run everything from this folder.
 
 ```
 go run ./cmd/dev                       # local database and API on http://localhost:8080
+go run ./cmd/admin setup               # online: asks for the Neon string, makes the tables and your account
 go run ./cmd/admin add-user <email>    # create an account (asks for the password)
 go run ./cmd/admin set-password <email>
 go test ./...                          # uses its own temporary database
@@ -30,7 +31,7 @@ A plan has the same fields as `Plan` in `web/src/lib/types.ts`, except that savi
 
 Everything except `auth` and `health` needs `Authorization: Bearer <accessToken>`. The access token lives
 15 minutes. The refresh token lives 30 days, is sent only to `/api/auth/`, and works once: using an old one
-again ends that login. After logging out, an access token already handed out works until its 15 minutes end.
+again ends that login. Logging out or changing the password also ends the access tokens of that login at once.
 
 Errors are always `{ "error": "message" }`.
 
