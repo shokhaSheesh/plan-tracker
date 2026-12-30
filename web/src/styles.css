@@ -264,6 +264,17 @@ section > h2 + .mute:last-child, section > .title + .mute { margin-top: 8px; }
 .backup > p:first-child { margin-top: 10px; }
 .backup h3 { margin-bottom: 0; padding-top: 18px; border-top: 1px solid var(--line); font-size: 17px; }
 
+/* Agent */
+.agent h3 { margin: 20px 0 0; font-size: 17px; }
+.agent section > h2 + p { margin-top: 8px; }
+.agent code { font-size: 14px; overflow-wrap: anywhere; }
+.made { margin-top: 28px; padding: clamp(18px, 3vw, 28px); border-radius: 14px; background: var(--field); }
+.made > code { display: block; margin: 10px 0 12px; padding: 14px; border-radius: 10px; background: var(--bg); line-height: 1.6; }
+.made dl > div { display: flex; gap: 4px 14px; padding: 6px 0; }
+.made dt { flex: 0 0 64px; color: #46514e; }
+.made .mute { color: #46514e; }
+.made .buttons { margin-top: 12px; }
+
 /* Year review */
 a.btn { display: inline-flex; align-items: center; }
 .hero > .w > .years, .hero .title { margin-bottom: 20px; }

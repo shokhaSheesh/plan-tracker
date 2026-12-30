@@ -25,6 +25,14 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// The tables always match the code that uses them, so nobody has to update them by hand.
+	ran, err := db.Migrate(context.Background(), pool)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if len(ran) > 0 {
+		log.Print("updated the tables: ", ran)
+	}
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"

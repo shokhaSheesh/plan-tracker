@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { Eye, EyeOff } from './components/icons'
 import { Logo } from './components/Logo'
+import { Agent } from './features/agent/Agent'
 import { Monthly } from './features/monthly/Monthly'
 import { Overview } from './features/overview/Overview'
 import { PlanPage } from './features/plan/PlanPage'
@@ -39,12 +40,16 @@ export function App() {
           <Route path="/plans/:id" element={<PlanPage />} />
           <Route path="/monthly" element={<Monthly />} />
           <Route path="/review" element={<Review />} />
+          <Route path="/agent" element={<Agent />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
       <footer>
         <div className="w">
-          <button className="btn" onClick={openBackup}>Backup</button>
+          <div className="buttons">
+            <button className="btn" onClick={openBackup}>Backup</button>
+            <Link className="btn" to="/agent">Agent</Link>
+          </div>
           {samples.length > 0 && <button className="btn" onClick={() => remove(samples, 'Sample plans removed')}>Remove sample plans</button>}
           <div className="account">
             <span className="mute small">{user.email}</span>

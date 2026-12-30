@@ -33,6 +33,11 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Usually there is nothing to do, and one question answers that.
+	var done int
+	if err := pool.QueryRow(ctx, `select count(*) from migrations`).Scan(&done); err == nil && done >= len(files) {
+		return nil, nil
+	}
 	var ran []string
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		// Two migrations at the same time wait for each other.

@@ -15,6 +15,9 @@ export class ApiError extends Error {
 }
 export const isLoggedOut = (error: unknown) => error instanceof ApiError && error.status === 401
 
+/** Lets an agent use the account. The key itself is sent only once, when it is made. */
+export interface AgentKey { id: string; name: string; canWrite: boolean; createdAt: string; lastUsedAt: string | null }
+
 interface Login { accessToken: string; expiresIn: number; user: User }
 
 // The access token is kept only in memory. The refresh token is in a cookie that scripts can't read.
@@ -186,6 +189,9 @@ export const api = {
     }
     return { ...data, plans }
   },
+  keys: shared(async () => (await call('GET', '/keys')) as AgentKey[]),
+  addKey: async (name: string, canWrite: boolean) => (await call('POST', '/keys', { name, canWrite })) as AgentKey & { key: string },
+  removeKey: (id: string) => call('DELETE', `/keys/${encodeURIComponent(id)}`),
   /** Replaces everything, or nothing if any of it is refused */
   async replaceAll(data: Backup): Promise<void> {
     remember(data)

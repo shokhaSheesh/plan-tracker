@@ -24,18 +24,27 @@ go test ./...                          # uses its own temporary database
 | `GET /api/photos/{hash}` | The picture |
 | `GET /api/settings` | Monthly amount and dollar rate |
 | `PATCH /api/settings` | Changes only the settings you send; null clears one |
+| `GET /api/keys` | The agent keys, without the keys themselves |
+| `POST /api/keys` | `{ "name", "canWrite" }`. The answer has the `key`, only this once |
+| `DELETE /api/keys/{id}` | Turns the key off at once |
+| `/api/mcp` | MCP server for agents. Needs `Authorization: Bearer <agent key>` |
 | `PUT /api/backup` | `{ "plans", "settings" }`, replaces everything or changes nothing |
 
 A plan has the same fields as `Plan` in `web/src/lib/types.ts`, except that saving one takes
 `money` (what changed) instead of `transactions` (everything), so two devices can't undo each other's deposits.
 
-Everything except `auth` and `health` needs `Authorization: Bearer <accessToken>`. The access token lives
+Everything except `auth`, `health` and `mcp` needs `Authorization: Bearer <accessToken>`. The access token lives
 15 minutes. The refresh token lives 30 days, is sent only to `/api/auth/`, and works once: using an old one
 again ends that login. Logging out or changing the password also ends the access tokens of that login at once.
+
+An agent key works only on `/api/mcp`, and a login works everywhere except there. Changing the password doesn't turn keys off.
+The agent tools are in `internal/server/mcp.go`. They can't delete plans. `savings.go` repeats the rules of
+`web/src/lib/summary.ts`, so change both together.
 
 Errors are always `{ "error": "message" }`.
 
 There is no registration. Tables are in `internal/db/migrations`: add a new numbered file, and never edit one that has run online.
+The deployed server runs new ones by itself when it starts.
 
 `cmd/api` is the deployed server. It needs `DATABASE_URL` and `JWT_SECRET`
 (at least 32 characters, `openssl rand -hex 32`). `PORT` is optional.

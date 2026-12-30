@@ -72,7 +72,7 @@ const (
 )
 
 func (s *Server) listPlans(w http.ResponseWriter, r *http.Request, userID string) {
-	plans, err := s.plans(r.Context(), userID)
+	plans, err := loadPlans(r.Context(), s.pool, userID, nil)
 	if err != nil {
 		broke(w, r, err)
 		return
@@ -133,8 +133,11 @@ func (s *Server) deletePlan(w http.ResponseWriter, r *http.Request, userID strin
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) plans(ctx context.Context, userID string) ([]StoredPlan, error) {
-	rows, err := s.pool.Query(ctx, `
+// loadPlans returns every plan of the user, or only the one with the given id.
+func loadPlans(ctx context.Context, db interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, userID string, id *string) ([]StoredPlan, error) {
+	rows, err := db.Query(ctx, `
 		select id, title, category, note, currency, budget, priority, status,
 			to_char(created_on, 'YYYY-MM-DD'), to_char(deadline, 'YYYY-MM-DD'), to_char(save_from, 'YYYY-MM-DD'),
 			(select coalesce(json_agg(json_build_object('id', id, 'title', title, 'done', done) order by position), '[]')
@@ -147,7 +150,7 @@ func (s *Server) plans(ctx context.Context, userID string) ([]StoredPlan, error)
 			(select coalesce(json_agg(json_strip_nulls(json_build_object('id', id, 'kind', kind, 'date', to_char(date, 'YYYY-MM-DD'),
 				'amount', amount, 'note', note, 'itemId', item_id)) order by date, position), '[]')
 				from transactions where user_id = p.user_id and plan_id = p.id)
-		from plans p where user_id = $1 order by created_on, id`, userID)
+		from plans p where user_id = $1 and ($2::text is null or id = $2) order by created_on, id`, userID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -217,9 +220,7 @@ func (p Plan) check() error {
 	if p.Priority < 1 || p.Priority > 3 {
 		errs = append(errs, errors.New("priority must be 1, 2 or 3"))
 	}
-	if !slices.Contains([]string{"idea", "active", "paused", "done", "cancelled"}, p.Status) {
-		errs = append(errs, errors.New("status must be idea, active, paused, done or cancelled"))
-	}
+	errs = append(errs, checkStatus(p.Status))
 	if p.Deadline != nil {
 		errs = append(errs, checkDate("deadline", *p.Deadline))
 	}
@@ -274,6 +275,13 @@ func checkID(name, id string) error { return checkText(name+" id", id, 1, maxID)
 func checkAmount(name string, n int64) error {
 	if n < 1 || n > maxAmount {
 		return fmt.Errorf("%s must be a whole number above zero", name)
+	}
+	return nil
+}
+
+func checkStatus(s string) error {
+	if !slices.Contains([]string{"idea", "active", "paused", "done", "cancelled"}, s) {
+		return errors.New("status must be idea, active, paused, done or cancelled")
 	}
 	return nil
 }
